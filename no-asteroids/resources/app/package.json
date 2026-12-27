@@ -1,0 +1,6 @@
+{
+  "name": "no-asteroids-room-relay-mod",
+  "private": true,
+  "version": "1.0.0",
+  "main": "loader.cjs"
+}

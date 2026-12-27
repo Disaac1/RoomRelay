@@ -1,0 +1,11 @@
+{
+  "id": "Sts2RoomRelay",
+  "name": "STS2 Room Relay",
+  "author": "Custom",
+  "description": "Join Slay the Spire 2 co-op via direct IP or room codes using UDP hole punching with automatic Cloudflare WebSocket relay fallback.",
+  "version": "0.1.0",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": false
+}

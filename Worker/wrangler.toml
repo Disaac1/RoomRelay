@@ -1,0 +1,22 @@
+name = "room-relay"
+main = "src/index.ts"
+compatibility_date = "2025-04-01"
+
+[vars]
+DEFAULT_MAX_PLAYERS = "8"
+ROOM_TTL_MS = "21600000"
+# Optional server-side override for per-game relay policies:
+# GAME_CONFIG_JSON = '{"sts2":{"allowRelay":true,"maxPlayers":8},"no-asteroids":{"allowRelay":false,"maxPlayers":8}}'
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RoomDurableObject"
+
+# SQLite-backed Durable Objects are required on the Cloudflare Workers Free tier.
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RoomDurableObject"]
+
+# Hourly check of Cloudflare Calls/TURN bandwidth usage (auto-pauses TURN near free-tier limit).
+[triggers]
+crons = ["0 * * * *"]

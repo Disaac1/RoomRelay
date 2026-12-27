@@ -1,0 +1,198 @@
+<#
+.SYNOPSIS
+  Unified local dev, test, install, and deploy helper for RoomRelay.
+
+.EXAMPLE
+  .\dev.ps1 worker-dev
+  .\dev.ps1 worker-test
+  .\dev.ps1 worker-deploy
+  .\dev.ps1 sts2-install
+  .\dev.ps1 sts2-pack
+  .\dev.ps1 sts2-pack -IncludeInstalledMods
+  .\dev.ps1 na-install
+  .\dev.ps1 na-pack
+  .\dev.ps1 smoke
+  .\dev.ps1 smoke -WorkerUrl http://localhost:8787
+#>
+param(
+    [Parameter(Position = 0)]
+    [ValidateSet(
+        "worker-dev",
+        "worker-test",
+        "worker-deploy",
+        "sts2-install",
+        "sts2-run",
+        "sts2-pack",
+        "na-install",
+        "na-run",
+        "na-pack",
+        "bombanana-install",
+        "bombanana-run",
+        "bombanana-pack",
+        "smoke",
+        "help"
+    )]
+    [string]$Task = "help",
+
+    [string]$WorkerUrl = "https://room-relay.disaac1.workers.dev",
+    [string]$Sts2Dir = $(if ($env:STS2_DIR) { $env:STS2_DIR } else { "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2" }),
+    [string]$NoAsteroidsDir = $(if ($env:NO_ASTEROIDS_DIR) { $env:NO_ASTEROIDS_DIR } else { "C:\Users\disaa\Downloads\No.Asteroids.v1.0.15.ZeiRexaGames.com" }),
+    [string]$BombananaDir = $(if ($env:BOMBANANA_DIR) { $env:BOMBANANA_DIR } else { "C:\Users\disaa\Downloads\BOMBANANA!" }),
+    [switch]$IncludeInstalledMods,
+    [switch]$Mod,
+    [switch]$Pack
+)
+
+$ErrorActionPreference = "Stop"
+$repoRoot = $PSScriptRoot
+$workerDir = Join-Path $repoRoot "Worker"
+$sts2DirRepo = Join-Path $repoRoot "sts2"
+$naDirRepo = Join-Path $repoRoot "no-asteroids"
+$bombananaDirRepo = Join-Path $repoRoot "bombanana"
+
+function Invoke-SmokeCheck([string]$BaseUrl) {
+    $base = $BaseUrl.TrimEnd("/")
+    Write-Host "Running smoke check against $base ..."
+    $health = Invoke-RestMethod -Uri "$base/health" -Method Get -TimeoutSec 10
+    if (-not $health.ok) { throw "Health check failed: $($health | ConvertTo-Json -Compress)" }
+    Write-Host "  /health OK (service=$($health.service), version=$($health.version))"
+
+    $turn = Invoke-RestMethod -Uri "$base/api/v2/turn/status" -Method Get -TimeoutSec 10
+    Write-Host "  /api/v2/turn/status OK (configured=$($turn.turnConfigured), enabled=$($turn.turnEnabled), paused=$($turn.turnPaused))"
+}
+
+function Invoke-WorkerTest {
+    Push-Location $workerDir
+    try {
+        npm.cmd run typecheck
+        if ($LASTEXITCODE -ne 0) { throw "Worker typecheck failed." }
+        npm.cmd test
+        if ($LASTEXITCODE -ne 0) { throw "Worker tests failed." }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
+switch ($Task) {
+    "worker-dev" {
+        Push-Location $workerDir
+        try {
+            npm.cmd run dev
+        }
+        finally {
+            Pop-Location
+        }
+    }
+
+    "worker-test" {
+        Invoke-WorkerTest
+    }
+
+    "worker-deploy" {
+        Invoke-WorkerTest
+        Push-Location $workerDir
+        try {
+            npm.cmd run deploy
+            if ($LASTEXITCODE -ne 0) { throw "wrangler deploy failed." }
+        }
+        finally {
+            Pop-Location
+        }
+        Invoke-SmokeCheck -BaseUrl $WorkerUrl
+    }
+
+    "sts2-install" {
+        $modProj = Join-Path $sts2DirRepo "mod"
+        $installDir = Join-Path $Sts2Dir "mods\Sts2RoomRelay"
+        Push-Location $modProj
+        try {
+            dotnet build -c Release -p:Sts2GameDir="$Sts2Dir\data_sts2_windows_x86_64" --nologo
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+        }
+        finally {
+            Pop-Location
+        }
+        New-Item -ItemType Directory -Force -Path $installDir | Out-Null
+        Copy-Item -Force (Join-Path $modProj "bin\Release\Sts2RoomRelay.dll") $installDir
+        Copy-Item -Force (Join-Path $modProj "Sts2RoomRelay.json") $installDir
+        Write-Host "Installed Sts2RoomRelay to: $installDir (existing config.json preserved)"
+    }
+
+    "sts2-run" {
+        Get-Process -Name "SlayTheSpire2" -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+        & $PSCommandPath sts2-install -Sts2Dir $Sts2Dir
+        Start-Process -FilePath (Join-Path $Sts2Dir "SlayTheSpire2.exe") -WorkingDirectory $Sts2Dir
+    }
+
+    "sts2-pack" {
+        $params = @{ GameDir = $Sts2Dir }
+        if ($IncludeInstalledMods) { $params.IncludeInstalledMods = $true }
+        & (Join-Path $sts2DirRepo "package-modpack.ps1") @params
+    }
+
+    "na-install" {
+        if (-not (Test-Path (Join-Path $NoAsteroidsDir "No Asteroids.exe"))) {
+            throw "No Asteroids.exe not found in: $NoAsteroidsDir"
+        }
+        $targetApp = Join-Path $NoAsteroidsDir "resources\app"
+        New-Item -ItemType Directory -Force -Path $targetApp | Out-Null
+        Copy-Item -Force (Join-Path $naDirRepo "resources\app\*") $targetApp
+        Copy-Item -Force (Join-Path $naDirRepo "install.bat") $NoAsteroidsDir
+        Copy-Item -Force (Join-Path $naDirRepo "uninstall.bat") $NoAsteroidsDir
+        if (-not (Test-Path (Join-Path $NoAsteroidsDir "room-relay.json"))) {
+            Copy-Item -Force (Join-Path $naDirRepo "room-relay.json") $NoAsteroidsDir
+        }
+        Write-Host "Installed No Asteroids Room Relay mod to: $NoAsteroidsDir (existing room-relay.json preserved)"
+    }
+
+    "na-run" {
+        Get-Process -Name "No Asteroids" -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+        & $PSCommandPath na-install -NoAsteroidsDir $NoAsteroidsDir
+        Start-Process -FilePath (Join-Path $NoAsteroidsDir "No Asteroids.exe") -WorkingDirectory $NoAsteroidsDir
+    }
+
+    "na-pack" {
+        & (Join-Path $naDirRepo "package.ps1") -GameDir $NoAsteroidsDir
+    }
+
+    "bombanana-install" {
+        $modProj = Join-Path $bombananaDirRepo "mod"
+        $pluginDir = Join-Path $BombananaDir "BepInEx\plugins\BombananaRoomRelay"
+        Push-Location $modProj
+        try {
+            dotnet build -c Release -p:BombananaDir="$BombananaDir" --nologo
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+        }
+        finally {
+            Pop-Location
+        }
+        New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
+        Copy-Item -Force (Join-Path $modProj "bin\Release\BombananaRoomRelay.dll") $pluginDir
+        Write-Host "Installed BombananaRoomRelay.dll to: $pluginDir"
+    }
+
+    "bombanana-run" {
+        Get-Process -Name "BOMBANANA" -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+        & $PSCommandPath bombanana-install -BombananaDir $BombananaDir
+        Start-Process -FilePath (Join-Path $BombananaDir "BOMBANANA.exe") -WorkingDirectory $BombananaDir
+    }
+
+    "bombanana-pack" {
+        $params = @{ GameDir = $BombananaDir }
+        if ($Mod) { $params.Mod = $true }
+        if ($Pack) { $params.Pack = $true }
+        & (Join-Path $bombananaDirRepo "package.ps1") @params
+    }
+
+    "smoke" {
+        Invoke-SmokeCheck -BaseUrl $WorkerUrl
+    }
+
+    "help" {
+        Get-Help $PSCommandPath -Examples
+    }
+}

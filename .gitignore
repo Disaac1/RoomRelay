@@ -1,0 +1,11 @@
+**/node_modules/
+**/bin/
+**/obj/
+**/*.zip
+**/debug.log
+**/debug-*.log
+**/room-relay.log
+**/.test-profile*/
+**/.wrangler/
+**/.dev.vars
+**/config.user.json
