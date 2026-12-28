@@ -28,15 +28,19 @@ Use [`dev.ps1`](./dev.ps1) from the repo root:
 .\dev.ps1 sts2-install                      # Build Release + install DLL/json (no zip, preserves config.json)
 .\dev.ps1 sts2-pack                         # Package mod-only zip
 .\dev.ps1 sts2-pack -IncludeInstalledMods   # Package mod + local & Steam Workshop mods
+.\dev.ps1 sts2-publish                      # Pack + publish GitHub Release (sts2-v<ver>)
 
 .\dev.ps1 na-install                        # Copy mod files directly (no zip, preserves room-relay.json)
 .\dev.ps1 na-pack                           # Package NoAsteroids-RoomRelay-Mod.zip
+.\dev.ps1 na-publish                        # Pack + publish GitHub Release (no-asteroids-v<ver>)
 
 .\dev.ps1 bombanana-install                 # Build Release + install to BepInEx\plugins\BombananaRoomRelay
-.\dev.ps1 bombanana-pack                    # Package BombananaRoomRelay-Mod.zip
+.\dev.ps1 bombanana-pack                    # Package BombananaRoomRelay-Mod.zip & Pack.zip
+.\dev.ps1 bombanana-publish                 # Pack + publish GitHub Release (bombanana-v<ver>)
 
 .\dev.ps1 crack-install                     # Build Release + install to BepInEx\plugins\CrackRoomRelay
-.\dev.ps1 crack-pack                        # Package CrackRoomRelay-Mod.zip
+.\dev.ps1 crack-pack                        # Package CrackRoomRelay-Mod.zip & Pack.zip
+.\dev.ps1 crack-publish                     # Pack + publish GitHub Release (crack-v<ver>)
 ```
 
 Override game paths with `-Sts2Dir` / `STS2_DIR` and `-NoAsteroidsDir` / `NO_ASTEROIDS_DIR`.

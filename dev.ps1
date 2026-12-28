@@ -24,12 +24,15 @@ param(
         "sts2-install",
         "sts2-run",
         "sts2-pack",
+        "sts2-publish",
         "na-install",
         "na-run",
         "na-pack",
+        "na-publish",
         "bombanana-install",
         "bombanana-run",
         "bombanana-pack",
+        "bombanana-publish",
         "crack-install",
         "crack-run",
         "crack-pack",
@@ -46,7 +49,10 @@ param(
     [string]$CrackDir = $(if ($env:CRACK_DIR) { $env:CRACK_DIR } else { "C:\Users\disaac1\Downloads\Crack" }),
     [switch]$IncludeInstalledMods,
     [switch]$Mod,
-    [switch]$Pack
+    [switch]$Pack,
+    [string]$Version = "",
+    [string]$MinVersion = "",
+    [string]$Notes = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -145,6 +151,15 @@ switch ($Task) {
         & (Join-Path $sts2DirRepo "package-modpack.ps1") @params
     }
 
+    "sts2-publish" {
+        $params = @{ GameDir = $Sts2Dir }
+        if ($IncludeInstalledMods) { $params.IncludeInstalledMods = $true }
+        & (Join-Path $sts2DirRepo "package-modpack.ps1") @params
+        $ver = $Version
+        if (-not $ver) { $ver = (Get-Content -Raw (Join-Path $sts2DirRepo "mod\Sts2RoomRelay.json") | ConvertFrom-Json).version }
+        & (Join-Path $repoRoot "scripts\publish-release.ps1") -Game "sts2" -Version $ver -MinVersion $MinVersion -Notes $Notes -Assets @((Join-Path $sts2DirRepo "Sts2RoomRelay-Modpack.zip"))
+    }
+
     "na-install" {
         if (-not (Test-Path (Join-Path $NoAsteroidsDir "No Asteroids.exe"))) {
             throw "No Asteroids.exe not found in: $NoAsteroidsDir"
@@ -169,6 +184,13 @@ switch ($Task) {
 
     "na-pack" {
         & (Join-Path $naDirRepo "package.ps1") -GameDir $NoAsteroidsDir
+    }
+
+    "na-publish" {
+        & (Join-Path $naDirRepo "package.ps1") -GameDir $NoAsteroidsDir
+        $ver = $Version
+        if (-not $ver) { $ver = (Get-Content -Raw (Join-Path $naDirRepo "resources\app\package.json") | ConvertFrom-Json).version }
+        & (Join-Path $repoRoot "scripts\publish-release.ps1") -Game "no-asteroids" -Version $ver -MinVersion $MinVersion -Notes $Notes -Assets @((Join-Path $naDirRepo "NoAsteroids-RoomRelay-Mod.zip"))
     }
 
     "bombanana-install" {
@@ -199,6 +221,20 @@ switch ($Task) {
         if ($Mod) { $params.Mod = $true }
         if ($Pack) { $params.Pack = $true }
         & (Join-Path $bombananaDirRepo "package.ps1") @params
+    }
+
+    "bombanana-publish" {
+        & (Join-Path $bombananaDirRepo "package.ps1") -GameDir $BombananaDir
+        $ver = $Version
+        if (-not $ver) {
+            $pluginCs = Get-Content -Raw (Join-Path $bombananaDirRepo "mod\Plugin.cs")
+            if ($pluginCs -match 'PluginVersion\s*=\s*"([^"]+)"') { $ver = $Matches[1] }
+            else { throw "Could not read PluginVersion from bombanana mod\Plugin.cs; pass -Version." }
+        }
+        & (Join-Path $repoRoot "scripts\publish-release.ps1") -Game "bombanana" -Version $ver -MinVersion $MinVersion -Notes $Notes -Assets @(
+            (Join-Path $bombananaDirRepo "BombananaRoomRelay-Mod.zip"),
+            (Join-Path $bombananaDirRepo "BombananaRoomRelay-Pack.zip")
+        )
     }
 
     "crack-install" {
@@ -232,7 +268,17 @@ switch ($Task) {
     }
 
     "crack-publish" {
-        & (Join-Path $crackDirRepo "publish.ps1") -GameDir $CrackDir
+        & (Join-Path $crackDirRepo "package.ps1") -GameDir $CrackDir
+        $ver = $Version
+        if (-not $ver) {
+            $pluginCs = Get-Content -Raw (Join-Path $crackDirRepo "mod\Plugin.cs")
+            if ($pluginCs -match 'PluginVersion\s*=\s*"([^"]+)"') { $ver = $Matches[1] }
+            else { throw "Could not read PluginVersion from crack mod\Plugin.cs; pass -Version." }
+        }
+        & (Join-Path $repoRoot "scripts\publish-release.ps1") -Game "crack" -Version $ver -MinVersion $MinVersion -Notes $Notes -Assets @(
+            (Join-Path $crackDirRepo "dist\CrackRoomRelay-Mod.zip"),
+            (Join-Path $crackDirRepo "dist\CrackRoomRelay-Pack.zip")
+        )
     }
 
     "smoke" {

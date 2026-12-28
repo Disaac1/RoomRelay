@@ -1,0 +1,59 @@
+<#
+.SYNOPSIS
+  Publishes a per-game GitHub Release (<game>-v<version>) with packaged zip asset(s).
+  The GitHub Action .github/workflows/sync-release.yml automatically updates the Worker's
+  /api/v2/<game>/version config once the release is published.
+#>
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Game,
+
+    [Parameter(Mandatory = $true)]
+    [string]$Version,
+
+    [Parameter(Mandatory = $true)]
+    [string[]]$Assets,
+
+    [string]$Title = "",
+    [string]$MinVersion = "",
+    [string]$Notes = "",
+    [string]$Repo = "Disaac1/RoomRelay"
+)
+
+$ErrorActionPreference = "Stop"
+
+if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+    throw "GitHub CLI (gh) not found. Install with: winget install GitHub.cli  then run: gh auth login"
+}
+
+foreach ($asset in $Assets) {
+    if (-not (Test-Path $asset)) {
+        throw "Release asset not found: $asset"
+    }
+}
+
+$tag = "$Game-v$Version"
+if (-not $Title) { $Title = "$Game RoomRelay v$Version" }
+$bodyLines = @()
+if ($Notes) { $bodyLines += $Notes }
+else { $bodyLines += "Room Relay update for $Game." }
+if ($MinVersion) { $bodyLines += ""; $bodyLines += "minVersion: $MinVersion" }
+$body = ($bodyLines -join "`n")
+
+Write-Host "Publishing GitHub Release $tag to $Repo ..."
+gh release view $tag --repo $Repo *> $null
+if ($LASTEXITCODE -eq 0) {
+    gh release upload $tag @Assets --repo $Repo --clobber
+    if ($LASTEXITCODE -ne 0) { throw "gh release upload failed." }
+    gh release edit $tag --repo $Repo --title $Title --notes $body | Out-Null
+} else {
+    gh release create $tag @Assets --repo $Repo --title $Title --notes $body
+    if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
+}
+
+Write-Host "Published $tag!"
+foreach ($asset in $Assets) {
+    $name = Split-Path -Leaf $asset
+    Write-Host "  https://github.com/$Repo/releases/download/$tag/$name"
+}
+Write-Host "GitHub Actions (sync-release.yml) will automatically update /api/v2/$Game/version on the Worker."
