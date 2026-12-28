@@ -1,6 +1,10 @@
 name = "room-relay"
 main = "src/index.ts"
 compatibility_date = "2025-04-01"
+workers_dev = true
+routes = [
+  { pattern = "roomrelay.disaac1.com", custom_domain = true }
+]
 
 [vars]
 DEFAULT_MAX_PLAYERS = "8"
