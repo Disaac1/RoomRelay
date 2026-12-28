@@ -49,15 +49,34 @@ public sealed class RelayOverlay : MonoBehaviour
         if (UpdateChecker.HasUpdate)
         {
             var prevColor = GUI.color;
-            GUI.color = UpdateChecker.IsRequired ? new Color(1f, 0.45f, 0.45f) : new Color(1f, 0.85f, 0.35f);
-            GUILayout.Label(UpdateChecker.IsRequired
-                ? $"<b>UPDATE REQUIRED: v{UpdateChecker.LatestVersion}</b>"
-                : $"<b>Update available: v{UpdateChecker.LatestVersion}</b>");
+            GUI.color = UpdateChecker.UpdateStaged
+                ? new Color(0.45f, 1f, 0.55f)
+                : UpdateChecker.IsRequired ? new Color(1f, 0.45f, 0.45f) : new Color(1f, 0.85f, 0.35f);
+            GUILayout.Label(UpdateChecker.UpdateStaged
+                ? $"<b>v{UpdateChecker.LatestVersion} staged — restart game to apply!</b>"
+                : UpdateChecker.IsRequired
+                    ? $"<b>UPDATE REQUIRED: v{UpdateChecker.LatestVersion}</b>"
+                    : $"<b>Update available: v{UpdateChecker.LatestVersion}</b>");
             GUI.color = prevColor;
             if (!string.IsNullOrEmpty(UpdateChecker.ReleaseNotes))
                 GUILayout.Label(UpdateChecker.ReleaseNotes);
-            if (!string.IsNullOrEmpty(UpdateChecker.DownloadUrl) && GUILayout.Button("Download Update"))
-                Application.OpenURL(UpdateChecker.DownloadUrl);
+            if (!UpdateChecker.UpdateStaged && !string.IsNullOrEmpty(UpdateChecker.DownloadUrl))
+            {
+                GUILayout.BeginHorizontal();
+                GUI.enabled = !UpdateChecker.IsDownloading;
+                if (GUILayout.Button(UpdateChecker.IsDownloading ? "Downloading..." : "Install Update"))
+                {
+                    var dllPath = typeof(Plugin).Assembly.Location;
+                    _ = UpdateChecker.DownloadAndStageAsync(
+                        dllPath,
+                        s => Plugin.RunOnMainThread(() => Plugin.StatusText = s),
+                        Plugin.LogInfo);
+                }
+                GUI.enabled = true;
+                if (GUILayout.Button("Manual Link", GUILayout.Width(96)))
+                    Application.OpenURL(UpdateChecker.DownloadUrl);
+                GUILayout.EndHorizontal();
+            }
             GUILayout.Space(4);
         }
 

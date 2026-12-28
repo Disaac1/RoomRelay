@@ -86,6 +86,17 @@ public sealed class Plugin : BasePlugin
         hostGo.AddComponent<RelayOverlay>();
 
         LogInfo($"{PluginName} v{PluginVersion} loaded. Press F8 to toggle overlay.");
+        UpdateChecker.StartCheckAsync(
+            RelayServerUrl.Value,
+            "bombanana",
+            PluginVersion,
+            result => RunOnMainThread(() =>
+            {
+                StatusText = result.IsRequired
+                    ? $"Update REQUIRED: v{result.LatestVersion} (press F8)"
+                    : $"Update available: v{result.LatestVersion} (press F8)";
+            }),
+            LogInfo);
     }
 
     public static void LogInfo(string msg) { _log?.LogInfo(msg); WriteDebugLog("INFO", msg); }

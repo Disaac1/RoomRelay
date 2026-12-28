@@ -38,4 +38,46 @@ public sealed class UpdateCheckerTests
         Assert.False(UpdateChecker.Evaluate("bad", new VersionInfo { LatestVersion = "1.0.0" }).HasUpdate);
         Assert.False(UpdateChecker.Evaluate("0.1.0", new VersionInfo { LatestVersion = "nope" }).HasUpdate);
     }
+
+    [Fact]
+    public void StageDllFromZip_ExtractsMatchingDllToDotNew()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "rrly-upd-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            using var ms = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var entry = zip.CreateEntry("BepInEx/plugins/CrackRoomRelay/CrackRoomRelay.dll");
+                using var w = new StreamWriter(entry.Open());
+                w.Write("DLL_BYTES_TEST");
+            }
+            ms.Position = 0;
+
+            var targetDll = Path.Combine(tempDir, "CrackRoomRelay.dll");
+            Assert.True(UpdateChecker.StageDllFromZip(ms, targetDll));
+            Assert.True(File.Exists(targetDll + ".new"));
+            Assert.Equal("DLL_BYTES_TEST", File.ReadAllText(targetDll + ".new"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void StageDllFromZip_ReturnsFalseWhenMissing()
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+        {
+            var entry = zip.CreateEntry("README.txt");
+            using var w = new StreamWriter(entry.Open());
+            w.Write("hello");
+        }
+        ms.Position = 0;
+
+        Assert.False(UpdateChecker.StageDllFromZip(ms, Path.Combine(Path.GetTempPath(), "NonExistent.dll")));
+    }
 }
