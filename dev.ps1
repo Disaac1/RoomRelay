@@ -20,6 +20,7 @@ param(
         "worker-dev",
         "worker-test",
         "worker-deploy",
+        "client-test",
         "sts2-install",
         "sts2-run",
         "sts2-pack",
@@ -51,10 +52,11 @@ param(
 $ErrorActionPreference = "Stop"
 $repoRoot = $PSScriptRoot
 $workerDir = Join-Path $repoRoot "Worker"
-$sts2DirRepo = Join-Path $repoRoot "sts2"
-$naDirRepo = Join-Path $repoRoot "no-asteroids"
-$bombananaDirRepo = Join-Path $repoRoot "bombanana"
-$crackDirRepo = Join-Path $repoRoot "crack"
+$sts2DirRepo = Join-Path $repoRoot "games\sts2"
+$naDirRepo = Join-Path $repoRoot "games\no-asteroids"
+$bombananaDirRepo = Join-Path $repoRoot "games\bombanana"
+$crackDirRepo = Join-Path $repoRoot "games\crack"
+$sharedClientTestsProj = Join-Path $repoRoot "shared\csharp\RoomRelay.Client.Tests\RoomRelay.Client.Tests.csproj"
 
 function Invoke-SmokeCheck([string]$BaseUrl) {
     $base = $BaseUrl.TrimEnd("/")
@@ -93,6 +95,11 @@ switch ($Task) {
 
     "worker-test" {
         Invoke-WorkerTest
+    }
+
+    "client-test" {
+        dotnet test $sharedClientTestsProj --nologo
+        if ($LASTEXITCODE -ne 0) { throw "Shared C# client tests failed." }
     }
 
     "worker-deploy" {

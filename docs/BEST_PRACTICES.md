@@ -67,10 +67,11 @@ When the user intentionally leaves or quits:
 
 | Project | `peer_left` keeps P2P alive | Guest WS drop keeps P2P alive | WS auto-reconnect | Re-sends `set_open` on reconnect |
 |---|---|---|---|---|
-| **Worker** (`Worker/`) | N/A | N/A | N/A | ✅ Refreshes on host `ping` (pending deploy) |
-| **CRACK** (`crack/mod/`) | ✅ Fixed | ✅ Fixed | ✅ Infinite backoff (`1s→15s`) | ✅ Fixed |
-| **BOMBANANA!** (`bombanana/mod/`) | ✅ Fixed | ✅ Keeps UDP open | ✅ Infinite backoff (`1s→15s`) | ✅ Fixed |
-| **Slay the Spire 2** (`sts2/mod/`) | ✅ Fixed | ✅ Keeps UDP open | ✅ Infinite backoff (`1s→15s`) | ✅ Fixed |
-| **No Asteroids** (`no-asteroids/`) | ⚠️ WebRTC DataChannel owns lifetime | ✅ Fixed | ⚠️ Host only (WebRTC stays live for guest) | ⚠️ Verify on host reconnect |
+| **Worker** (`Worker/`) | N/A | N/A | N/A | ✅ Live (refreshes on host `ping` every 2 min) |
+| **Shared C# Client** (`shared/csharp/RoomRelay.Client/`) | ✅ Fixed | ✅ Fixed | ✅ Infinite backoff (`1s→15s`) | ✅ Fixed |
+| **CRACK** (`games/crack/`) | ✅ Uses shared client | ✅ Uses shared client | ✅ Uses shared client | ✅ Uses shared client |
+| **BOMBANANA!** (`games/bombanana/`) | ✅ Uses shared client | ✅ Uses shared client | ✅ Uses shared client | ✅ Uses shared client |
+| **Slay the Spire 2** (`games/sts2/`) | ✅ Uses shared client | ✅ Uses shared client | ✅ Uses shared client | ✅ Uses shared client |
+| **No Asteroids** (`games/no-asteroids/`) | ⚠️ WebRTC DataChannel owns lifetime | ✅ Fixed | ⚠️ Host only (WebRTC stays live for guest) | ⚠️ Verify on host reconnect |
 
-When updating any game mod above, use [`crack/mod/Net/SignalingClient.cs`](../crack/mod/Net/SignalingClient.cs) and [`crack/mod/Net/LocalTunnelBridge.cs`](../crack/mod/Net/LocalTunnelBridge.cs) as the reference implementation.
+All C# mods share [`shared/csharp/RoomRelay.Client/`](../shared/csharp/RoomRelay.Client) (covered by [`shared/csharp/RoomRelay.Client.Tests/`](../shared/csharp/RoomRelay.Client.Tests)) so future networking fixes apply to every C# game at once.
