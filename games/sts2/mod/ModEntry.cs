@@ -77,7 +77,7 @@ public static class ModEntry
         UpdateChecker.StartCheckAsync(
             Config.RelayServerUrl,
             "sts2",
-            "0.1.0",
+            "0.2.0",
             result => Log($"Update {(result.IsRequired ? "REQUIRED" : "available")}: v{result.LatestVersion} — {UpdateChecker.DownloadUrl}"),
             Log);
     }

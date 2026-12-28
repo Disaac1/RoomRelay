@@ -15,7 +15,7 @@ public sealed class Plugin : BaseUnityPlugin
 {
     public const string PluginGuid = "com.roomrelay.crack";
     public const string PluginName = "CrackRoomRelay";
-    public const string PluginVersion = "0.1.0";
+    public const string PluginVersion = "0.2.0";
 
     private static ManualLogSource? _log;
     private static readonly ConcurrentQueue<Action> MainThreadQueue = new();
