@@ -22,7 +22,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+$ghCmd = Get-Command gh -ErrorAction SilentlyContinue
+$ghExe = if ($ghCmd) { $ghCmd.Source } elseif (Test-Path "C:\Program Files\GitHub CLI\gh.exe") { "C:\Program Files\GitHub CLI\gh.exe" } else { $null }
+if (-not $ghExe) {
     throw "GitHub CLI (gh) not found. Install with: winget install GitHub.cli  then run: gh auth login"
 }
 
@@ -41,13 +43,17 @@ if ($MinVersion) { $bodyLines += ""; $bodyLines += "minVersion: $MinVersion" }
 $body = ($bodyLines -join "`n")
 
 Write-Host "Publishing GitHub Release $tag to $Repo ..."
-gh release view $tag --repo $Repo *> $null
-if ($LASTEXITCODE -eq 0) {
-    gh release upload $tag @Assets --repo $Repo --clobber
+$prevPref = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $ghExe release view $tag --repo $Repo 2>&1 | Out-Null
+$exists = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevPref
+if ($exists) {
+    & $ghExe release upload $tag @Assets --repo $Repo --clobber
     if ($LASTEXITCODE -ne 0) { throw "gh release upload failed." }
-    gh release edit $tag --repo $Repo --title $Title --notes $body | Out-Null
+    & $ghExe release edit $tag --repo $Repo --title $Title --notes $body | Out-Null
 } else {
-    gh release create $tag @Assets --repo $Repo --title $Title --notes $body
+    & $ghExe release create $tag @Assets --repo $Repo --title $Title --notes $body
     if ($LASTEXITCODE -ne 0) { throw "gh release create failed." }
 }
 
