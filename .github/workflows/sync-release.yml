@@ -1,0 +1,90 @@
+name: Sync Release to Worker
+
+on:
+  release:
+    types: [published]
+
+jobs:
+  sync-version:
+    runs-on: ubuntu-latest
+    env:
+      WORKER_URL: https://room-relay.disaac1.workers.dev
+      ADMIN_TOKEN: ${{ secrets.ROOM_RELAY_ADMIN_TOKEN }}
+      TAG: ${{ github.event.release.tag_name }}
+      RELEASE_BODY: ${{ github.event.release.body }}
+    steps:
+      - name: Update Worker /api/v2/:game/version config
+        env:
+          ASSETS_JSON: ${{ toJSON(github.event.release.assets) }}
+        run: |
+          node <<'EOF'
+          const tag = (process.env.TAG || "").trim();
+          const match = tag.match(/^([a-z0-9][a-z0-9_-]{0,31})-v(\d+\.\d+\.\d+(?:\.\d+)?)$/);
+          if (!match) {
+            console.log(`Skipping tag '${tag}' (does not match <game>-v<semver>).`);
+            process.exit(0);
+          }
+
+          const token = process.env.ADMIN_TOKEN;
+          if (!token) {
+            console.error("ROOM_RELAY_ADMIN_TOKEN secret is not configured in GitHub repo settings.");
+            process.exit(1);
+          }
+
+          const [, game, version] = match;
+          const assets = JSON.parse(process.env.ASSETS_JSON || "[]");
+          const modAsset =
+            assets.find((a) => /-Mod\.zip$/i.test(a.name)) ||
+            assets.find((a) => /\.zip$/i.test(a.name));
+          const downloadUrl = modAsset ? modAsset.browser_download_url : undefined;
+
+          const body = (process.env.RELEASE_BODY || "").trim();
+          const minMatch = body.match(/minVersion\s*:\s*v?(\d+\.\d+\.\d+(?:\.\d+)?)/i);
+          const firstLine = body
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l && !/^minVersion\s*:/i.test(l));
+
+          (async () => {
+            const base = process.env.WORKER_URL.replace(/\/+$/, "");
+            const headers = {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+            };
+
+            const getRes = await fetch(`${base}/api/v2/admin/config`, { headers });
+            if (!getRes.ok) throw new Error(`GET admin/config failed: ${getRes.status} ${await getRes.text()}`);
+            const cfg = await getRes.json();
+
+            const existing = cfg.policies?.[game] ?? {
+              allowRelay: false,
+              allowTurn: true,
+              maxPlayers: cfg.defaultMaxPlayers ?? 8,
+            };
+
+            const updated = {
+              ...existing,
+              latestVersion: version,
+              ...(minMatch ? { minVersion: minMatch[1] } : {}),
+              ...(downloadUrl ? { downloadUrl } : {}),
+              ...(firstLine ? { releaseNotes: firstLine.slice(0, 240) } : {}),
+            };
+
+            cfg.policies = { ...(cfg.policies || {}), [game]: updated };
+            const putRes = await fetch(`${base}/api/v2/admin/config`, {
+              method: "PUT",
+              headers,
+              body: JSON.stringify({
+                policies: cfg.policies,
+                defaultMaxPlayers: cfg.defaultMaxPlayers,
+                roomTtlMs: cfg.roomTtlMs,
+              }),
+            });
+            if (!putRes.ok) throw new Error(`PUT admin/config failed: ${putRes.status} ${await putRes.text()}`);
+
+            console.log(`Updated ${game} -> latestVersion=${version}, minVersion=${updated.minVersion ?? "(unchanged)"}, downloadUrl=${downloadUrl ?? "(none)"}`);
+          })().catch((err) => {
+            console.error(err);
+            process.exit(1);
+          });
+          EOF
