@@ -238,6 +238,9 @@ public sealed class SignalingClient : IAsyncDisposable
     public Task SendCloseRoomAsync(CancellationToken ct = default) =>
         SendJsonAsync(new { type = "close_room" }, ct);
 
+    public Task SendModeReportAsync(bool isDirectP2P, CancellationToken ct = default) =>
+        SendJsonAsync(new { type = "mode_report", mode = isDirectP2P ? "p2p" : "relay" }, ct);
+
     public Task SetOpenLobbyAsync(bool open, int day = 1, int left = 0, bool locked = false, string lang = "en", CancellationToken ct = default) =>
         SendJsonAsync(new { type = "set_open", open, day, left, @lock = locked, lang }, ct);
 

@@ -149,6 +149,7 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
                         StatusChanged?.Invoke($"Direct P2P established (slot {slot})");
                         _ = Task.Run(() => HostRemoteToLocalLoopAsync(peer, _cts.Token));
                     }
+                    try { await _signaling.SendModeReportAsync(result.Succeeded, _cts.Token).ConfigureAwait(false); } catch { }
                 }
             }
             else if (msg.Type == "peer_left" && msg.Slot is > 0 and <= 254)

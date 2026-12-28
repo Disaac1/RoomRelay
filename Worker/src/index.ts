@@ -1,5 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { ADMIN_HTML } from "./adminHtml";
+import { HOME_HTML } from "./homeHtml";
 
 export interface Env {
   ROOMS: DurableObjectNamespace<RoomDurableObject>;
@@ -231,6 +232,10 @@ interface GameStatEntry {
   rooms: number;
   connects: number;
   errors: number;
+  p2p?: number;
+  relay?: number;
+  relayBytes?: number;
+  relayFrames?: number;
   lastSeen: string;
 }
 
@@ -238,12 +243,26 @@ interface AdminStats {
   games: Record<string, GameStatEntry>;
 }
 
+interface ActiveRoomEntry {
+  code: string;
+  game: string;
+  hostName: string;
+  players: number;
+  maxPlayers: number;
+  isOpen: boolean;
+  mode: "p2p" | "relay" | "unknown";
+  relayBytes: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 function recordGameStat(
   env: Env,
   ctx: ExecutionContext | undefined,
   game: string,
-  kind: "room" | "connect" | "error",
+  kind: "room" | "connect" | "error" | "p2p" | "relay" | "relay_traffic",
   isUnknown: boolean,
+  extra?: { bytes?: number; frames?: number },
 ): void {
   if (isUnknown) {
     console.warn(`[unknown_game] game=${game} kind=${kind}`);
@@ -255,7 +274,7 @@ function recordGameStat(
         new Request("https://internal/admin-stats", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ game, kind }),
+          body: JSON.stringify({ game, kind, bytes: extra?.bytes, frames: extra?.frames }),
         }),
       );
     } catch {
@@ -479,6 +498,32 @@ export default {
       });
     }
 
+    if (url.pathname === "/" && request.method === "GET") {
+      return new Response(HOME_HTML, {
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+        },
+      });
+    }
+
+    if (url.pathname === "/api/v2/catalog" && request.method === "GET") {
+      const cfg = await getEffectiveConfig(env);
+      const games = Object.entries(cfg.policies)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([id, p]) => ({
+          id,
+          allowRelay: p.allowRelay,
+          allowTurn: p.allowTurn,
+          maxPlayers: p.maxPlayers,
+          latestVersion: p.latestVersion ?? null,
+          minVersion: p.minVersion ?? null,
+          downloadUrl: p.downloadUrl ?? null,
+          releaseNotes: p.releaseNotes ?? null,
+        }));
+      return jsonResponse({ games });
+    }
+
     if (url.pathname === "/health") {
       return jsonResponse({ ok: true, service: "room-relay", version: 2 });
     }
@@ -542,6 +587,40 @@ export default {
       }
 
       return jsonResponse({ error: "Method not allowed" }, 405);
+    }
+
+    // Admin live active rooms list: GET /api/v2/admin/rooms
+    if (url.pathname === "/api/v2/admin/rooms" && request.method === "GET") {
+      const authErr = checkAdminAuth(request, env);
+      if (authErr) return authErr;
+
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(ADMIN_CONFIG_DO_NAME));
+      const res = await stub.fetch(new Request("https://internal/active-rooms", { method: "GET" }));
+      return jsonResponse(await res.json());
+    }
+
+    // Admin force-close a stuck room: POST /api/v2/admin/rooms/:game/:code/close
+    const adminCloseMatch = url.pathname.match(/^\/api\/v2\/admin\/rooms\/([^/]+)\/([^/]+)\/close$/);
+    if (adminCloseMatch && request.method === "POST") {
+      const authErr = checkAdminAuth(request, env);
+      if (authErr) return authErr;
+
+      const game = normalizeGame(adminCloseMatch[1]);
+      const code = normalizeCode(adminCloseMatch[2]);
+      if (!game || !ROOM_CODE_RE.test(code)) {
+        return jsonResponse({ error: "Invalid game or room code" }, 400);
+      }
+      const roomStub = env.ROOMS.get(env.ROOMS.idFromName(`${game}:${code}`));
+      await roomStub.fetch(new Request("https://internal/force-close", { method: "POST" }));
+      const statsStub = env.ROOMS.get(env.ROOMS.idFromName(ADMIN_CONFIG_DO_NAME));
+      await statsStub.fetch(
+        new Request("https://internal/active-room-remove", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ game, code }),
+        }),
+      );
+      return jsonResponse({ ok: true, game, code });
     }
 
     // Admin stats & unknown-game suggestions API (protected by ADMIN_TOKEN secret)
@@ -933,14 +1012,25 @@ export class RoomDurableObject extends DurableObject<Env> {
         return jsonResponse(stats);
       }
       if (request.method === "POST") {
-        const body = (await request.json()) as { game?: string; kind?: "room" | "connect" | "error" };
+        const body = (await request.json()) as {
+          game?: string;
+          kind?: "room" | "connect" | "error" | "p2p" | "relay" | "relay_traffic";
+          bytes?: number;
+          frames?: number;
+        };
         const game = body.game ? normalizeGame(body.game) : null;
         if (!game) return jsonResponse({ ok: false }, 400);
         const stats = (await this.ctx.storage.get<AdminStats>("adminStats")) ?? { games: {} };
-        const entry = stats.games[game] ?? { rooms: 0, connects: 0, errors: 0, lastSeen: "" };
+        const entry = stats.games[game] ?? { rooms: 0, connects: 0, errors: 0, p2p: 0, relay: 0, relayBytes: 0, relayFrames: 0, lastSeen: "" };
         if (body.kind === "room") entry.rooms += 1;
         else if (body.kind === "connect") entry.connects += 1;
         else if (body.kind === "error") entry.errors += 1;
+        else if (body.kind === "p2p") entry.p2p = (entry.p2p ?? 0) + 1;
+        else if (body.kind === "relay") entry.relay = (entry.relay ?? 0) + 1;
+        else if (body.kind === "relay_traffic") {
+          entry.relayBytes = (entry.relayBytes ?? 0) + Math.max(0, Number(body.bytes) || 0);
+          entry.relayFrames = (entry.relayFrames ?? 0) + Math.max(0, Number(body.frames) || 0);
+        }
         entry.lastSeen = new Date().toISOString();
         stats.games[game] = entry;
         await this.ctx.storage.put("adminStats", stats);
@@ -951,6 +1041,64 @@ export class RoomDurableObject extends DurableObject<Env> {
         return jsonResponse({ ok: true });
       }
       return jsonResponse({ error: "Method not allowed" }, 405);
+    }
+
+    // Singleton active room registry (uses reserved DO name "__admin_config__")
+    if (url.pathname === "/active-rooms" && request.method === "GET") {
+      const map = (await this.ctx.storage.get<Record<string, ActiveRoomEntry>>("activeRooms")) ?? {};
+      const now = Date.now();
+      let dirty = false;
+      const rooms: ActiveRoomEntry[] = [];
+      for (const [key, entry] of Object.entries(map)) {
+        if (!entry || now - entry.updatedAt > 6 * 3600_000) {
+          delete map[key];
+          dirty = true;
+          continue;
+        }
+        rooms.push(entry);
+      }
+      if (dirty) await this.ctx.storage.put("activeRooms", map);
+      rooms.sort((a, b) => b.updatedAt - a.updatedAt);
+      return jsonResponse({ rooms });
+    }
+    if (url.pathname === "/active-room-upsert" && request.method === "POST") {
+      const entry = (await request.json()) as ActiveRoomEntry;
+      if (!entry?.game || !entry?.code) return jsonResponse({ ok: false }, 400);
+      const map = (await this.ctx.storage.get<Record<string, ActiveRoomEntry>>("activeRooms")) ?? {};
+      const key = `${entry.game}:${entry.code}`;
+      const existing = map[key];
+      map[key] = {
+        ...entry,
+        createdAt: existing?.createdAt ?? entry.createdAt ?? Date.now(),
+        updatedAt: Date.now(),
+      };
+      await this.ctx.storage.put("activeRooms", map);
+      return jsonResponse({ ok: true });
+    }
+    if (url.pathname === "/active-room-remove" && request.method === "POST") {
+      const body = (await request.json()) as { game?: string; code?: string };
+      if (!body?.game || !body?.code) return jsonResponse({ ok: false }, 400);
+      const map = (await this.ctx.storage.get<Record<string, ActiveRoomEntry>>("activeRooms")) ?? {};
+      const key = `${body.game}:${body.code}`;
+      if (key in map) {
+        delete map[key];
+        await this.ctx.storage.put("activeRooms", map);
+      }
+      return jsonResponse({ ok: true });
+    }
+    if (url.pathname === "/force-close" && request.method === "POST") {
+      const sockets = this.ctx.getWebSockets();
+      const hostWs = this.findHost(sockets);
+      if (hostWs) {
+        await this.closeRoomImmediately(hostWs, "Closed by administrator");
+      } else {
+        for (const peer of sockets) {
+          this.sendJson(peer, { type: "host_left" });
+          try { peer.close(1000, "Closed by administrator"); } catch { /* ignore */ }
+        }
+        await this.ctx.storage.deleteAll();
+      }
+      return jsonResponse({ ok: true });
     }
 
     // Singleton admin config storage (uses reserved DO name "__admin_config__")
@@ -1291,6 +1439,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     serverWs.serializeAttachment(meta);
 
     await this.ctx.storage.setAlarm(Date.now() + this.roomTtlMs);
+    await this.syncActiveRoom(true);
 
     this.sendJson(serverWs, {
       type: "room_ready",
@@ -1338,6 +1487,71 @@ export class RoomDurableObject extends DurableObject<Env> {
     if (!isOpen) return;
     const meta = (await this.ctx.storage.get<LobbyMeta>("lobbyMeta")) ?? { day: 1, left: 0, lock: false };
     await this.syncLobbyIndex(true, meta);
+  }
+
+  private pendingRelayBytes = 0;
+  private pendingRelayFrames = 0;
+  private totalRoomRelayBytes = 0;
+  private roomMode: "p2p" | "relay" | "unknown" = "unknown";
+
+  private async flushRelayTraffic(game: string): Promise<void> {
+    if (this.pendingRelayBytes <= 0 && this.pendingRelayFrames <= 0) return;
+    const bytes = this.pendingRelayBytes;
+    const frames = this.pendingRelayFrames;
+    this.pendingRelayBytes = 0;
+    this.pendingRelayFrames = 0;
+    try {
+      const stub = this.env.ROOMS.get(this.env.ROOMS.idFromName(ADMIN_CONFIG_DO_NAME));
+      await stub.fetch(
+        new Request("https://internal/admin-stats", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ game, kind: "relay_traffic", bytes, frames }),
+        }),
+      );
+    } catch { /* ignore */ }
+  }
+
+  private async syncActiveRoom(alive: boolean): Promise<void> {
+    try {
+      const stored = await this.ctx.storage.get<RoomConfig>("config");
+      if (!stored) return;
+      const stub = this.env.ROOMS.get(this.env.ROOMS.idFromName(ADMIN_CONFIG_DO_NAME));
+      if (!alive) {
+        await this.flushRelayTraffic(stored.game);
+        await stub.fetch(
+          new Request("https://internal/active-room-remove", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ game: stored.game, code: stored.code }),
+          }),
+        );
+        return;
+      }
+      const sockets = this.ctx.getWebSockets();
+      const hostWs = this.findHost(sockets);
+      const hostMeta = hostWs ? (hostWs.deserializeAttachment() as PeerMeta | null) : null;
+      const isOpen = (await this.ctx.storage.get<boolean>("isOpen")) === true;
+      const entry: ActiveRoomEntry = {
+        code: stored.code,
+        game: stored.game,
+        hostName: (hostMeta?.name || "Host").slice(0, 32),
+        players: sockets.length,
+        maxPlayers: stored.maxPlayers,
+        isOpen,
+        mode: this.roomMode,
+        relayBytes: this.totalRoomRelayBytes,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      await stub.fetch(
+        new Request("https://internal/active-room-upsert", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(entry),
+        }),
+      );
+    } catch { /* ignore */ }
   }
 
   private async syncLobbyIndex(open: boolean, extra?: Partial<LobbyEntry>): Promise<void> {
@@ -1391,6 +1605,14 @@ export class RoomDurableObject extends DurableObject<Env> {
       const allowed = stored ? resolvePolicyFromConfig(stored.game, effectiveCfg).allowRelay : false;
       if (!allowed) return;
       if (message.byteLength < 2 || message.byteLength > MAX_PACKET_BYTES) return;
+
+      this.pendingRelayBytes += message.byteLength;
+      this.totalRoomRelayBytes += message.byteLength;
+      this.pendingRelayFrames += 1;
+      if (stored && this.pendingRelayBytes >= 50_000) {
+        await this.flushRelayTraffic(stored.game);
+        await this.syncActiveRoom(true);
+      }
 
       const incoming = new Uint8Array(message);
       const sockets = this.ctx.getWebSockets();
@@ -1448,6 +1670,19 @@ export class RoomDurableObject extends DurableObject<Env> {
         }
       }
       this.sendJson(ws, { type: "pong", ts: Date.now() });
+      return;
+    }
+
+    if (type === "mode_report") {
+      const mode = data.mode === "p2p" || data.mode === "relay" ? data.mode : null;
+      if (mode) {
+        this.roomMode = mode;
+        const stored = await this.ctx.storage.get<RoomConfig>("config");
+        if (stored) {
+          recordGameStat(this.env, undefined, stored.game, mode, false);
+          await this.syncActiveRoom(true);
+        }
+      }
       return;
     }
 
@@ -1527,6 +1762,7 @@ export class RoomDurableObject extends DurableObject<Env> {
         const stored = await this.ctx.storage.get<RoomConfig>("config");
         console.warn(`[host_grace_expired] game=${stored?.game ?? "?"} code=${stored?.code ?? "?"} peers=${sockets.length}`);
         await this.syncLobbyIndex(false);
+        await this.syncActiveRoom(false);
         for (const peer of sockets) {
           this.sendJson(peer, { type: "host_left" });
           try {
@@ -1556,6 +1792,7 @@ export class RoomDurableObject extends DurableObject<Env> {
     if (stored && hostMeta) await this.updatePresence(stored.game, hostMeta.peerId, false);
 
     await this.syncLobbyIndex(false);
+    await this.syncActiveRoom(false);
     await this.ctx.storage.put("roomClosed", true);
 
     for (const peer of sockets) {
