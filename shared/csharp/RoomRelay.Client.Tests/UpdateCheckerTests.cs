@@ -92,4 +92,15 @@ public sealed class UpdateCheckerTests
         Assert.True(UpdateChecker.VerifySha256(data, null));
         Assert.False(UpdateChecker.VerifySha256(data, new string('0', 64)));
     }
+
+    [Theory]
+    [InlineData("https://github.com/Disaac1/RoomRelay/releases/download/crack-v0.1.0/CrackRoomRelay-Mod.zip", true)]
+    [InlineData("http://github.com/Disaac1/RoomRelay/releases/download/crack-v0.1.0/CrackRoomRelay-Mod.zip", false)]
+    [InlineData("https://github.com/EvilUser/RoomRelay/releases/download/crack-v0.1.0/CrackRoomRelay-Mod.zip", false)]
+    [InlineData("https://evil.example/CrackRoomRelay-Mod.zip", false)]
+    [InlineData("", false)]
+    public void IsTrustedDownloadUrl_EnforcesExactRepoAndHttps(string url, bool expected)
+    {
+        Assert.Equal(expected, UpdateChecker.IsTrustedDownloadUrl(url));
+    }
 }

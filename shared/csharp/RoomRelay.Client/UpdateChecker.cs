@@ -104,6 +104,12 @@ public static class UpdateChecker
         });
     }
 
+    public const string TrustedDownloadPrefix = "https://github.com/Disaac1/RoomRelay/releases/download/";
+
+    public static bool IsTrustedDownloadUrl(string? url) =>
+        !string.IsNullOrWhiteSpace(url) &&
+        url!.Trim().StartsWith(TrustedDownloadPrefix, StringComparison.OrdinalIgnoreCase);
+
     public static string ComputeSha256Hex(byte[] data)
     {
         using var sha = SHA256.Create();
@@ -135,11 +141,15 @@ public static class UpdateChecker
         var dir = Path.GetDirectoryName(targetDllPath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         var stagedPath = targetDllPath + ".new";
+        byte[] dllBytes;
         using (var src = entry.Open())
-        using (var dst = File.Create(stagedPath))
+        using (var buf = new MemoryStream())
         {
-            src.CopyTo(dst);
+            src.CopyTo(buf);
+            dllBytes = buf.ToArray();
         }
+        File.WriteAllBytes(stagedPath, dllBytes);
+        File.WriteAllText(stagedPath + ".sha256", ComputeSha256Hex(dllBytes));
         return true;
     }
 
@@ -158,6 +168,13 @@ public static class UpdateChecker
         if (string.IsNullOrWhiteSpace(DownloadUrl))
         {
             LastError = "No download URL configured.";
+            return false;
+        }
+        if (!IsTrustedDownloadUrl(DownloadUrl))
+        {
+            LastError = "Untrusted download URL (must be Disaac1/RoomRelay GitHub Releases).";
+            onStatus?.Invoke("Update aborted: untrusted download URL.");
+            logInfo?.Invoke($"Self-update aborted: untrusted URL '{DownloadUrl}'.");
             return false;
         }
 
