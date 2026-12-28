@@ -37,6 +37,9 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
     public int ClientLocalPort => (_clientLocalProxy?.Client.LocalEndPoint as IPEndPoint)?.Port ?? 0;
     public string? ActiveRoomCode { get; private set; }
     public bool IsHost { get; private set; }
+    public bool IsPublicLobby { get; set; }
+    private volatile bool _disposing;
+    private int _reconnecting;
 
     public event Action<string>? StatusChanged;
     public event Action<string>? PeerLeft;
@@ -57,6 +60,7 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         _punchTimeoutMs = punchTimeoutMs;
         _playerName = playerName;
         _signaling.RelayPacketReceived += OnRelayPacketReceived;
+        _signaling.Disconnected += OnSignalingDisconnected;
         _signaling.StatusChanged += s => StatusChanged?.Invoke(s);
     }
 
@@ -149,8 +153,15 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         }
         else if (msg.Type == "peer_left" && msg.Slot is > 0 and <= 254)
         {
-            if (_hostPeers.TryRemove((byte)msg.Slot.Value, out var removed))
+            var slot = (byte)msg.Slot.Value;
+            if (_hostPeers.TryGetValue(slot, out var existing) && existing.DirectP2P)
+            {
+                Plugin.LogInfo($"Signaling peer_left for Direct P2P slot {slot} ({msg.PeerId}); keeping UDP tunnel alive.");
+            }
+            else if (_hostPeers.TryRemove(slot, out var removed))
+            {
                 removed.Dispose();
+            }
             if (!string.IsNullOrWhiteSpace(msg.PeerId))
                 PeerLeft?.Invoke(msg.PeerId);
         }
@@ -304,8 +315,59 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         catch (Exception ex) { Plugin.LogWarn($"ClientRemoteToLocalLoopAsync error: {ex.Message}"); }
     }
 
+    private void OnSignalingDisconnected(string reason)
+    {
+        if (_disposing || _cts.IsCancellationRequested || string.IsNullOrEmpty(ActiveRoomCode))
+            return;
+        if (Interlocked.CompareExchange(ref _reconnecting, 1, 0) != 0)
+            return;
+
+        Plugin.LogWarn($"Signaling disconnected ({reason}); scheduling reconnect (mode={Mode})...");
+        StatusChanged?.Invoke(Mode == TunnelMode.DirectP2P ? "Direct P2P (reconnecting signaling...)" : "Reconnecting relay...");
+        _ = Task.Run(() => ReconnectLoopAsync(_cts.Token));
+    }
+
+    private async Task ReconnectLoopAsync(CancellationToken ct)
+    {
+        var delaySec = 1;
+        try
+        {
+            while (!ct.IsCancellationRequested && !_disposing)
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(delaySec), ct);
+                    await _signaling.ReconnectAsync(ct);
+
+                    if (IsHost && IsPublicLobby)
+                    {
+                        try { await _signaling.SendSetOpenAsync(true, ct: ct); }
+                        catch (Exception ex) { Plugin.LogWarn($"Re-publish public lobby failed: {ex.Message}"); }
+                    }
+
+                    Plugin.LogInfo($"Signaling reconnected (room={ActiveRoomCode}, host={IsHost}, mode={Mode}).");
+                    StatusChanged?.Invoke(Mode == TunnelMode.DirectP2P
+                        ? $"Direct P2P ({ActiveRoomCode})"
+                        : $"Connected to {ActiveRoomCode}");
+                    return;
+                }
+                catch (OperationCanceledException) { return; }
+                catch (Exception ex)
+                {
+                    Plugin.LogWarn($"Signaling reconnect failed: {ex.Message} (retrying in {Math.Min(delaySec * 2, 15)}s)");
+                    delaySec = Math.Min(delaySec * 2, 15);
+                }
+            }
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _reconnecting, 0);
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
+        _disposing = true;
         _cts.Cancel();
         if (IsHost)
         {
@@ -318,6 +380,7 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         _signaling.JsonReceived -= OnHostSignalingMessage;
         _signaling.JsonReceived -= OnClientSignalingMessage;
         _signaling.RelayPacketReceived -= OnRelayPacketReceived;
+        _signaling.Disconnected -= OnSignalingDisconnected;
 
         foreach (var peer in _hostPeers.Values) peer.Dispose();
         _hostPeers.Clear();

@@ -162,6 +162,10 @@ interface GamePolicy {
   allowRelay: boolean;
   allowTurn: boolean;
   maxPlayers: number;
+  latestVersion?: string;
+  minVersion?: string;
+  downloadUrl?: string;
+  releaseNotes?: string;
 }
 
 interface RoomConfig {
@@ -202,6 +206,7 @@ interface PendingInvite {
 
 const LOBBIES_MAX = 50;
 const LOBBY_STALE_MS = 10 * 60 * 1000;
+const LOBBY_REFRESH_MS = 2 * 60 * 1000;
 const PRESENCE_STALE_MS = 5 * 60 * 1000;
 const INVITE_TTL_MS = 2 * 60 * 1000;
 
@@ -222,6 +227,46 @@ const ROOM_CODE_RE = /^[A-Za-z0-9]{4,10}$/;
 const ADMIN_CONFIG_DO_NAME = "__admin_config__";
 const ADMIN_CONFIG_CACHE_MS = 5_000;
 
+interface GameStatEntry {
+  rooms: number;
+  connects: number;
+  errors: number;
+  lastSeen: string;
+}
+
+interface AdminStats {
+  games: Record<string, GameStatEntry>;
+}
+
+function recordGameStat(
+  env: Env,
+  ctx: ExecutionContext | undefined,
+  game: string,
+  kind: "room" | "connect" | "error",
+  isUnknown: boolean,
+): void {
+  if (isUnknown) {
+    console.warn(`[unknown_game] game=${game} kind=${kind}`);
+  }
+  const task = (async () => {
+    try {
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(ADMIN_CONFIG_DO_NAME));
+      await stub.fetch(
+        new Request("https://internal/admin-stats", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ game, kind }),
+        }),
+      );
+    } catch {
+      // Never fail a gameplay request for telemetry.
+    }
+  })();
+  if (ctx) {
+    ctx.waitUntil(task);
+  }
+}
+
 let cachedDynamicConfig: { value: DynamicConfig; expiresAt: number } | null = null;
 
 /**
@@ -231,6 +276,7 @@ let cachedDynamicConfig: { value: DynamicConfig; expiresAt: number } | null = nu
 const DEFAULT_GAME_POLICIES: Record<string, Partial<GamePolicy>> = {
   sts2: { allowRelay: true, allowTurn: false, maxPlayers: 8 },
   "no-asteroids": { allowRelay: false, allowTurn: true, maxPlayers: 8 },
+  crack: { allowRelay: true, allowTurn: false, maxPlayers: 8 },
 };
 
 function clampPlayers(value: unknown, fallback: number): number {
@@ -282,10 +328,20 @@ function sanitizeDynamicConfig(raw: unknown, fallback: DynamicConfig): DynamicCo
       const id = normalizeGame(rawId);
       if (!id || !entry || typeof entry !== "object" || Array.isArray(entry)) continue;
       const e = entry as Record<string, unknown>;
+      const safeStr = (v: unknown, max: number) =>
+        typeof v === "string" && v.trim().length > 0 ? v.trim().slice(0, max) : undefined;
+      const safeUrl = (v: unknown) => {
+        const s = safeStr(v, 512);
+        return s && /^https:\/\//i.test(s) ? s : undefined;
+      };
       policies[id] = {
         allowRelay: e.allowRelay === true,
         allowTurn: e.allowTurn !== false,
         maxPlayers: clampPlayers(e.maxPlayers ?? defaultMaxPlayers, defaultMaxPlayers),
+        ...(safeStr(e.latestVersion, 32) ? { latestVersion: safeStr(e.latestVersion, 32) } : {}),
+        ...(safeStr(e.minVersion, 32) ? { minVersion: safeStr(e.minVersion, 32) } : {}),
+        ...(safeUrl(e.downloadUrl) ? { downloadUrl: safeUrl(e.downloadUrl) } : {}),
+        ...(safeStr(e.releaseNotes, 240) ? { releaseNotes: safeStr(e.releaseNotes, 240) } : {}),
       };
     }
   }
@@ -320,6 +376,10 @@ function resolvePolicyFromConfig(game: string, cfg: DynamicConfig): GamePolicy {
     allowRelay: entry?.allowRelay === true,
     allowTurn: entry?.allowTurn !== false,
     maxPlayers: clampPlayers(entry?.maxPlayers ?? cfg.defaultMaxPlayers, cfg.defaultMaxPlayers),
+    ...(entry?.latestVersion ? { latestVersion: entry.latestVersion } : {}),
+    ...(entry?.minVersion ? { minVersion: entry.minVersion } : {}),
+    ...(entry?.downloadUrl ? { downloadUrl: entry.downloadUrl } : {}),
+    ...(entry?.releaseNotes ? { releaseNotes: entry.releaseNotes } : {}),
   };
 }
 
@@ -405,7 +465,7 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (request.method === "OPTIONS") {
@@ -481,6 +541,29 @@ export default {
         return jsonResponse({ source: "defaults", ...base });
       }
 
+      return jsonResponse({ error: "Method not allowed" }, 405);
+    }
+
+    // Admin stats & unknown-game suggestions API (protected by ADMIN_TOKEN secret)
+    if (url.pathname === "/api/v2/admin/stats") {
+      const authErr = checkAdminAuth(request, env);
+      if (authErr) return authErr;
+
+      const stub = env.ROOMS.get(env.ROOMS.idFromName(ADMIN_CONFIG_DO_NAME));
+      if (request.method === "GET") {
+        const res = await stub.fetch(new Request("https://internal/admin-stats", { method: "GET" }));
+        const data = (await res.json()) as AdminStats;
+        const cfg = await getEffectiveConfig(env);
+        const suggested = Object.entries(data.games ?? {})
+          .filter(([id]) => !(id in cfg.policies))
+          .map(([id, stat]) => ({ id, ...stat }))
+          .sort((a, b) => (b.rooms + b.connects) - (a.rooms + a.connects));
+        return jsonResponse({ games: data.games ?? {}, suggested });
+      }
+      if (request.method === "DELETE") {
+        await stub.fetch(new Request("https://internal/admin-stats", { method: "DELETE" }));
+        return jsonResponse({ ok: true, games: {}, suggested: [] });
+      }
       return jsonResponse({ error: "Method not allowed" }, 405);
     }
 
@@ -681,6 +764,8 @@ export default {
           }),
         );
         if (res.ok) {
+          const effectiveCfg = await getEffectiveConfig(env);
+          recordGameStat(env, ctx, game, "room", !(game in effectiveCfg.policies));
           const proto = url.protocol === "https:" ? "wss:" : "ws:";
           return jsonResponse(
             {
@@ -694,6 +779,8 @@ export default {
           );
         }
       }
+      console.error(`[room_alloc_failed] game=${game}`);
+      recordGameStat(env, ctx, game, "error", false);
       return jsonResponse({ error: "Could not allocate a unique room code" }, 503);
     }
 
@@ -729,6 +816,24 @@ export default {
           body: await request.text(),
         }),
       );
+    }
+
+    // Public version / update metadata: GET /api/v2/:game/version
+    const versionMatch = url.pathname.match(/^\/api\/v2\/([^/]+)\/version$/);
+    if (versionMatch && request.method === "GET") {
+      const game = normalizeGame(versionMatch[1]);
+      if (!game) {
+        return jsonResponse({ error: "Invalid game identifier" }, 400);
+      }
+      const cfg = await getEffectiveConfig(env);
+      const policy = resolvePolicyFromConfig(game, cfg);
+      return jsonResponse({
+        game,
+        latestVersion: policy.latestVersion ?? null,
+        minVersion: policy.minVersion ?? null,
+        downloadUrl: policy.downloadUrl ?? null,
+        releaseNotes: policy.releaseNotes ?? null,
+      });
     }
 
     // Public open lobbies list: GET /api/v2/:game/lobbies
@@ -769,6 +874,8 @@ export default {
       if (!game || !ROOM_CODE_RE.test(code)) {
         return jsonResponse({ error: "Invalid game or room code" }, 400);
       }
+      const wsCfg = await getEffectiveConfig(env);
+      recordGameStat(env, ctx, game, "connect", !(game in wsCfg.policies));
       const stub = env.ROOMS.get(env.ROOMS.idFromName(`${game}:${code}`));
       const doUrl = new URL(request.url);
       doUrl.pathname = "/ws";
@@ -818,6 +925,33 @@ export class RoomDurableObject extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    // Singleton admin stats storage (uses reserved DO name "__admin_config__")
+    if (url.pathname === "/admin-stats") {
+      if (request.method === "GET") {
+        const stats = (await this.ctx.storage.get<AdminStats>("adminStats")) ?? { games: {} };
+        return jsonResponse(stats);
+      }
+      if (request.method === "POST") {
+        const body = (await request.json()) as { game?: string; kind?: "room" | "connect" | "error" };
+        const game = body.game ? normalizeGame(body.game) : null;
+        if (!game) return jsonResponse({ ok: false }, 400);
+        const stats = (await this.ctx.storage.get<AdminStats>("adminStats")) ?? { games: {} };
+        const entry = stats.games[game] ?? { rooms: 0, connects: 0, errors: 0, lastSeen: "" };
+        if (body.kind === "room") entry.rooms += 1;
+        else if (body.kind === "connect") entry.connects += 1;
+        else if (body.kind === "error") entry.errors += 1;
+        entry.lastSeen = new Date().toISOString();
+        stats.games[game] = entry;
+        await this.ctx.storage.put("adminStats", stats);
+        return jsonResponse({ ok: true });
+      }
+      if (request.method === "DELETE") {
+        await this.ctx.storage.delete("adminStats");
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({ error: "Method not allowed" }, 405);
+    }
 
     // Singleton admin config storage (uses reserved DO name "__admin_config__")
     if (url.pathname === "/admin-config") {
@@ -1301,6 +1435,18 @@ export class RoomDurableObject extends DurableObject<Env> {
     if (type === "ping") {
       const stored = await this.ctx.storage.get<RoomConfig>("config");
       if (stored) await this.updatePresence(stored.game, meta.peerId, true);
+      if (meta.role === "host") {
+        const isOpen = await this.ctx.storage.get<boolean>("isOpen");
+        if (isOpen) {
+          const lastRefresh = (await this.ctx.storage.get<number>("lastLobbyRefreshAt")) ?? 0;
+          const now = Date.now();
+          if (now - lastRefresh >= LOBBY_REFRESH_MS) {
+            const lobbyMeta = await this.ctx.storage.get<LobbyMeta>("lobbyMeta");
+            await this.ctx.storage.put("lastLobbyRefreshAt", now);
+            await this.syncLobbyIndex(true, lobbyMeta);
+          }
+        }
+      }
       this.sendJson(ws, { type: "pong", ts: Date.now() });
       return;
     }
@@ -1315,6 +1461,7 @@ export class RoomDurableObject extends DurableObject<Env> {
       };
       await this.ctx.storage.put("isOpen", open);
       await this.ctx.storage.put("lobbyMeta", lobbyMeta);
+      await this.ctx.storage.put("lastLobbyRefreshAt", Date.now());
       await this.syncLobbyIndex(open, lobbyMeta);
       return;
     }
@@ -1377,6 +1524,8 @@ export class RoomDurableObject extends DurableObject<Env> {
 
     if (!hostWs && typeof hostDisconnectedAt === "number") {
       if (Date.now() - hostDisconnectedAt >= HOST_GRACE_MS) {
+        const stored = await this.ctx.storage.get<RoomConfig>("config");
+        console.warn(`[host_grace_expired] game=${stored?.game ?? "?"} code=${stored?.code ?? "?"} peers=${sockets.length}`);
         await this.syncLobbyIndex(false);
         for (const peer of sockets) {
           this.sendJson(peer, { type: "host_left" });

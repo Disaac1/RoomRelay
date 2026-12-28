@@ -29,6 +29,10 @@ param(
         "bombanana-install",
         "bombanana-run",
         "bombanana-pack",
+        "crack-install",
+        "crack-run",
+        "crack-pack",
+        "crack-publish",
         "smoke",
         "help"
     )]
@@ -38,6 +42,7 @@ param(
     [string]$Sts2Dir = $(if ($env:STS2_DIR) { $env:STS2_DIR } else { "C:\Program Files (x86)\Steam\steamapps\common\Slay the Spire 2" }),
     [string]$NoAsteroidsDir = $(if ($env:NO_ASTEROIDS_DIR) { $env:NO_ASTEROIDS_DIR } else { "C:\Users\disaa\Downloads\No.Asteroids.v1.0.15.ZeiRexaGames.com" }),
     [string]$BombananaDir = $(if ($env:BOMBANANA_DIR) { $env:BOMBANANA_DIR } else { "C:\Users\disaa\Downloads\BOMBANANA!" }),
+    [string]$CrackDir = $(if ($env:CRACK_DIR) { $env:CRACK_DIR } else { "C:\Users\disaac1\Downloads\Crack" }),
     [switch]$IncludeInstalledMods,
     [switch]$Mod,
     [switch]$Pack
@@ -49,6 +54,7 @@ $workerDir = Join-Path $repoRoot "Worker"
 $sts2DirRepo = Join-Path $repoRoot "sts2"
 $naDirRepo = Join-Path $repoRoot "no-asteroids"
 $bombananaDirRepo = Join-Path $repoRoot "bombanana"
+$crackDirRepo = Join-Path $repoRoot "crack"
 
 function Invoke-SmokeCheck([string]$BaseUrl) {
     $base = $BaseUrl.TrimEnd("/")
@@ -186,6 +192,40 @@ switch ($Task) {
         if ($Mod) { $params.Mod = $true }
         if ($Pack) { $params.Pack = $true }
         & (Join-Path $bombananaDirRepo "package.ps1") @params
+    }
+
+    "crack-install" {
+        $modProj = Join-Path $crackDirRepo "mod"
+        $pluginDir = Join-Path $CrackDir "BepInEx\plugins\CrackRoomRelay"
+        Push-Location $modProj
+        try {
+            dotnet build -c Release -p:CrackDir="$CrackDir" --nologo
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+        }
+        finally {
+            Pop-Location
+        }
+        New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
+        Copy-Item -Force (Join-Path $modProj "bin\Release\CrackRoomRelay.dll") $pluginDir
+        Write-Host "Installed CrackRoomRelay.dll to: $pluginDir"
+    }
+
+    "crack-run" {
+        Get-Process -Name "CRACK" -ErrorAction SilentlyContinue | Stop-Process -Force
+        Start-Sleep -Milliseconds 500
+        & $PSCommandPath crack-install -CrackDir $CrackDir
+        Start-Process -FilePath (Join-Path $CrackDir "CRACK.exe") -WorkingDirectory $CrackDir
+    }
+
+    "crack-pack" {
+        $params = @{ GameDir = $CrackDir }
+        if ($Mod) { $params.Mod = $true }
+        if ($Pack) { $params.Pack = $true }
+        & (Join-Path $crackDirRepo "package.ps1") @params
+    }
+
+    "crack-publish" {
+        & (Join-Path $crackDirRepo "publish.ps1") -GameDir $CrackDir
     }
 
     "smoke" {

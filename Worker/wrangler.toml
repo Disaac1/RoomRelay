@@ -20,3 +20,7 @@ new_sqlite_classes = ["RoomDurableObject"]
 # Hourly check of Cloudflare Calls/TURN bandwidth usage (auto-pauses TURN near free-tier limit).
 [triggers]
 crons = ["0 * * * *"]
+
+[observability.logs]
+enabled = true
+invocation_logs = true

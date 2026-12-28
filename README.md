@@ -6,9 +6,11 @@ Monorepo for the shared `room-relay` Cloudflare Worker and game-specific room-re
 
 - [`Worker/`](./Worker) — Shared Cloudflare Worker (`room-relay`, Durable Objects SQLite-backed, deployed at `https://room-relay.disaac1.workers.dev`)
 - [`docs/API.md`](./docs/API.md) — Room Relay v2 API contract
+- [`docs/BEST_PRACTICES.md`](./docs/BEST_PRACTICES.md) — Client/server networking rules, reconnect patterns, and repo audit
 - [`sts2/`](./sts2) — Slay the Spire 2 Harmony mod (`Sts2RoomRelay`) and modpack packager
 - [`no-asteroids/`](./no-asteroids) — No Asteroids Electron mod (`resources/app/` loader, preload, WebRTC/relay shim, and install/uninstall scripts)
 - [`bombanana/`](./bombanana) — BOMBANANA! BepInEx 6 (IL2CPP) mod (`UnityTransport` + `room-relay`, in-game username override)
+- [`crack/`](./crack) — CRACK BepInEx 5 (Mono) mod (Mirror `KcpTransport` + `room-relay`, F8 overlay, username/ID override)
 - [`over-the-hill/`](./over-the-hill) — Helper scripts for *over the hill* (`set-username.bat`, `README_FRIENDS.txt`)
 
 ## Quick Commands
@@ -30,6 +32,9 @@ Use [`dev.ps1`](./dev.ps1) from the repo root:
 
 .\dev.ps1 bombanana-install                 # Build Release + install to BepInEx\plugins\BombananaRoomRelay
 .\dev.ps1 bombanana-pack                    # Package BombananaRoomRelay-Mod.zip
+
+.\dev.ps1 crack-install                     # Build Release + install to BepInEx\plugins\CrackRoomRelay
+.\dev.ps1 crack-pack                        # Package CrackRoomRelay-Mod.zip
 ```
 
 Override game paths with `-Sts2Dir` / `STS2_DIR` and `-NoAsteroidsDir` / `NO_ASTEROIDS_DIR`.

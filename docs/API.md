@@ -2,6 +2,8 @@
 
 Game-agnostic room-code signaling, WebRTC ICE/TURN credential minting, open-lobby discovery, and optional per-game WebSocket binary relay hosted on Cloudflare Workers + SQLite Durable Objects.
 
+For client resilience rules (keeping P2P alive on signaling drops, auto-reconnect, open-lobby keepalives), see [BEST_PRACTICES.md](./BEST_PRACTICES.md).
+
 Base URL: `https://room-relay.<your-subdomain>.workers.dev`
 
 ---

@@ -69,6 +69,11 @@ public sealed class SignalingClient : IAsyncDisposable
     private Task? _pingTask;
     private readonly SemaphoreSlim _sendLock = new(1, 1);
     private volatile bool _manualDisconnect;
+    private string? _lastServerUrl;
+    private string? _lastRoomCode;
+    private bool _lastIsHost;
+    private string? _lastPeerId;
+    private string? _lastPlayerName;
 
     public string? RoomCode { get; private set; }
     public int AssignedSlot { get; private set; } = -1;
@@ -107,6 +112,11 @@ public sealed class SignalingClient : IAsyncDisposable
         await DisconnectAsync();
 
         var normalizedCode = roomCode.Trim().ToUpperInvariant();
+        _lastServerUrl = serverBaseUrl;
+        _lastRoomCode = normalizedCode;
+        _lastIsHost = isHost;
+        _lastPeerId = peerId;
+        _lastPlayerName = playerName;
         var baseUrl = serverBaseUrl.TrimEnd('/');
         var wsBase = baseUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
             ? "wss://" + baseUrl[8..]
@@ -130,6 +140,13 @@ public sealed class SignalingClient : IAsyncDisposable
         _receiveTask = Task.Run(() => ReceiveLoopAsync(_ws, _receiveCts.Token));
         _pingTask = Task.Run(() => PingLoopAsync(_receiveCts.Token));
         StatusChanged?.Invoke($"Connected to room {normalizedCode}");
+    }
+
+    public async Task ReconnectAsync(CancellationToken ct = default)
+    {
+        if (_lastServerUrl is null || _lastRoomCode is null || _lastPeerId is null || _lastPlayerName is null)
+            throw new InvalidOperationException("No previous signaling session to reconnect.");
+        await ConnectAsync(_lastServerUrl, _lastRoomCode, _lastIsHost, _lastPeerId, _lastPlayerName, ct);
     }
 
     public static async Task<RoomStatusResponse?> GetRoomStatusAsync(

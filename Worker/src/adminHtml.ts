@@ -204,6 +204,40 @@ export const ADMIN_HTML = `<!doctype html>
     </section>
 
     <section class="card">
+      <div class="row" style="margin-bottom:12px">
+        <h2 style="margin:0">Activity &amp; Suggested Games</h2>
+        <span class="spacer"></span>
+        <button id="statsRefreshBtn" type="button">Refresh Stats</button>
+        <button id="statsClearBtn" type="button">Clear</button>
+      </div>
+      <div id="suggestedBox" class="hidden" style="margin-bottom:14px;padding:10px 12px;border:1px solid rgba(234,179,8,0.45);background:rgba(234,179,8,0.08);border-radius:8px">
+        <div style="font-size:12px;text-transform:uppercase;letter-spacing:0.05em;color:var(--accent);margin-bottom:8px;font-weight:600">Unlisted Games Detected — Add to Policies?</div>
+        <div id="suggestedList" class="row"></div>
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Game ID</th>
+            <th>Rooms</th>
+            <th>Connects</th>
+            <th>Errors</th>
+            <th>Last Seen</th>
+          </tr>
+        </thead>
+        <tbody id="statsBody">
+          <tr><td colspan="5" style="color:var(--muted)">No activity recorded yet.</td></tr>
+        </tbody>
+      </table>
+      <div id="statsStatus" class="status"></div>
+    </section>
+
+    <section class="card">
+      <h2>Release Versions (Update Checks)</h2>
+      <p class="hint" style="margin-top:0;margin-bottom:12px">Clients check <code>GET /api/v2/&lt;game&gt;/version</code> on launch. Set <strong>Min</strong> above an old version to mark an update as required.</p>
+      <div id="versionsList" style="display:flex;flex-direction:column;gap:12px"></div>
+    </section>
+
+    <section class="card">
       <h2>Global Defaults</h2>
       <div class="grid2">
         <label class="field">
@@ -258,7 +292,73 @@ export const ADMIN_HTML = `<!doctype html>
   const turnStatus = document.getElementById("turnStatus");
   const turnRefreshBtn = document.getElementById("turnRefreshBtn");
   const turnToggleBtn = document.getElementById("turnToggleBtn");
+  const statsBody = document.getElementById("statsBody");
+  const suggestedBox = document.getElementById("suggestedBox");
+  const suggestedList = document.getElementById("suggestedList");
+  const statsRefreshBtn = document.getElementById("statsRefreshBtn");
+  const statsClearBtn = document.getElementById("statsClearBtn");
+  const statsStatus = document.getElementById("statsStatus");
+  const versionsList = document.getElementById("versionsList");
   let turnPausedNow = false;
+
+  function renderStats(d) {
+    const suggested = Array.isArray(d.suggested) ? d.suggested : [];
+    suggestedList.innerHTML = "";
+    if (suggested.length > 0) {
+      suggestedBox.classList.remove("hidden");
+      for (const s of suggested) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "primary";
+        btn.style.padding = "4px 10px";
+        btn.style.fontSize = "13px";
+        btn.textContent = "+ Add " + s.id + " (" + (s.rooms + s.connects) + " hits)";
+        btn.addEventListener("click", () => {
+          state.policies[s.id] = { allowRelay: false, allowTurn: true, maxPlayers: state.defaultMaxPlayers || 8 };
+          render();
+          setStatus(appStatus, "Added '" + s.id + "' — review settings and click Save Changes.", "ok");
+        });
+        suggestedList.appendChild(btn);
+      }
+    } else {
+      suggestedBox.classList.add("hidden");
+    }
+
+    const games = d.games || {};
+    const ids = Object.keys(games).sort();
+    statsBody.innerHTML = "";
+    if (ids.length === 0) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 5;
+      td.style.color = "var(--muted)";
+      td.textContent = "No activity recorded yet.";
+      tr.appendChild(td);
+      statsBody.appendChild(tr);
+      return;
+    }
+    for (const id of ids) {
+      const g = games[id];
+      const tr = document.createElement("tr");
+      const cols = [id, g.rooms || 0, g.connects || 0, g.errors || 0, g.lastSeen ? new Date(g.lastSeen).toLocaleString() : "—"];
+      cols.forEach((val, idx) => {
+        const td = document.createElement("td");
+        if (idx === 0) td.className = "game-id";
+        td.textContent = String(val);
+        tr.appendChild(td);
+      });
+      statsBody.appendChild(tr);
+    }
+  }
+
+  async function loadStats() {
+    try {
+      const d = await api("/api/v2/admin/stats");
+      renderStats(d);
+    } catch (err) {
+      setStatus(statsStatus, err.message, "err");
+    }
+  }
 
   function renderTurn(d) {
     if (!d.turnConfigured) {
@@ -299,6 +399,7 @@ export const ADMIN_HTML = `<!doctype html>
     } catch (err) {
       setStatus(turnStatus, err.message, "err");
     }
+    await loadStats();
   }
 
   function setStatus(el, msg, kind = "") {
@@ -394,6 +495,44 @@ export const ADMIN_HTML = `<!doctype html>
 
     defaultMaxPlayers.value = String(state.defaultMaxPlayers);
     roomTtlHours.value = String(Math.round((state.roomTtlMs / 3600000) * 100) / 100);
+
+    if (versionsList) {
+      versionsList.innerHTML = "";
+      for (const id of ids) {
+        const p = state.policies[id];
+        const box = document.createElement("div");
+        box.style.cssText = "padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:rgba(0,0,0,0.18)";
+        const title = document.createElement("div");
+        title.className = "game-id";
+        title.style.marginBottom = "8px";
+        title.textContent = id;
+        const grid = document.createElement("div");
+        grid.className = "grid2";
+        grid.style.gap = "8px";
+        const mkField = (label, key, placeholder) => {
+          const lbl = document.createElement("label");
+          lbl.className = "field";
+          lbl.textContent = label;
+          const inp = document.createElement("input");
+          inp.type = "text";
+          inp.placeholder = placeholder;
+          inp.value = p[key] || "";
+          inp.addEventListener("input", () => {
+            state.policies[id][key] = inp.value.trim();
+          });
+          lbl.appendChild(inp);
+          return lbl;
+        };
+        grid.append(
+          mkField("Latest Version", "latestVersion", "e.g. 0.1.1"),
+          mkField("Min Version (required)", "minVersion", "e.g. 0.1.0"),
+          mkField("Download URL (https://)", "downloadUrl", "https://github.com/.../Mod.zip"),
+          mkField("Release Notes", "releaseNotes", "Short 1-line summary"),
+        );
+        box.append(title, grid);
+        versionsList.appendChild(box);
+      }
+    }
   }
 
   async function loadConfig() {
@@ -495,6 +634,22 @@ export const ADMIN_HTML = `<!doctype html>
       await loadConfig();
     } catch (err) {
       setStatus(appStatus, err.message, "err");
+    }
+  });
+
+  statsRefreshBtn.addEventListener("click", async () => {
+    setStatus(statsStatus, "");
+    await loadStats();
+  });
+
+  statsClearBtn.addEventListener("click", async () => {
+    if (!confirm("Clear recorded game activity stats?")) return;
+    try {
+      const d = await api("/api/v2/admin/stats", { method: "DELETE" });
+      renderStats(d);
+      setStatus(statsStatus, "Stats cleared.", "ok");
+    } catch (err) {
+      setStatus(statsStatus, err.message, "err");
     }
   });
 

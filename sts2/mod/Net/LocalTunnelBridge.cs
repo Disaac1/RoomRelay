@@ -42,10 +42,12 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         _signaling = signaling;
         _config = config;
         _signaling.RelayPacketReceived += OnRelayPacketReceived;
+        _signaling.Reconnected += OnSignalingReconnected;
         _signaling.StatusChanged += s => StatusChanged?.Invoke(s);
     }
 
     public bool IsPublicLobby { get; private set; }
+    private bool _isHost;
 
     public async Task<string> StartHostSessionAsync(string? gameVersion = null, CancellationToken ct = default)
     {
@@ -53,6 +55,7 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         await _signaling.ConnectAsync(_config.RelayServerUrl, room.Code, isHost: true, "host", _config.PlayerName, ct);
 
         _signaling.JsonReceived += OnHostSignalingMessage;
+        _isHost = true;
         Mode = TunnelMode.WebSocketRelay; // Per-peer upgrades to DirectP2P when hole punch succeeds.
         IsPublicLobby = false;
         StatusChanged?.Invoke($"Hosting room {room.Code}");
@@ -148,10 +151,15 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         }
         else if (msg.Type == "peer_left" && msg.Slot is > 0 and <= 254)
         {
-            if (_hostPeers.TryRemove((byte)msg.Slot.Value, out var peer))
+            var slot = (byte)msg.Slot.Value;
+            if (_hostPeers.TryGetValue(slot, out var existing) && existing.UseDirectP2P)
+            {
+                StatusChanged?.Invoke($"Signaling blip for peer {slot} (keeping P2P alive)");
+            }
+            else if (_hostPeers.TryRemove(slot, out var peer))
             {
                 peer.Dispose();
-                StatusChanged?.Invoke($"Peer {msg.Slot.Value} disconnected");
+                StatusChanged?.Invoke($"Peer {slot} disconnected");
             }
         }
     }
@@ -321,10 +329,20 @@ public sealed class LocalTunnelBridge : IAsyncDisposable
         }
     }
 
+    private async void OnSignalingReconnected()
+    {
+        if (_isHost && IsPublicLobby)
+        {
+            try { await _signaling.SendSetOpenAsync(true, ct: _cts.Token); }
+            catch { }
+        }
+    }
+
     public async ValueTask DisposeAsync()
     {
         _cts.Cancel();
         _signaling.RelayPacketReceived -= OnRelayPacketReceived;
+        _signaling.Reconnected -= OnSignalingReconnected;
         _signaling.JsonReceived -= OnHostSignalingMessage;
         _signaling.JsonReceived -= OnClientSignalingMessage;
 

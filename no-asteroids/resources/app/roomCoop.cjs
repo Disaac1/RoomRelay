@@ -849,6 +849,15 @@ function createRoomCoopBridge(config, logFn, onTurnPaused, onInvite) {
       };
       socket.onclose = () => {
         if (ws === socket) {
+          if (status.role === "guest" && status.transport === "webrtc") {
+            log("Signaling WS closed while on WebRTC P2P; keeping peer connection alive");
+            ws = null;
+            if (pingTimer) {
+              clearInterval(pingTimer);
+              pingTimer = null;
+            }
+            return;
+          }
           cleanupSession("socket closed");
           setStatus({ role: "offline", transport: null, host: "", code: "", peers: [], error: "coop:hostLeft", waiting: false });
         }

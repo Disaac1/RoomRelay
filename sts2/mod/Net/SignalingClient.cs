@@ -84,6 +84,7 @@ public sealed class SignalingClient : IAsyncDisposable
     public event Action<SignalingMessage>? JsonReceived;
     public event Action<byte, ReadOnlyMemory<byte>>? RelayPacketReceived;
     public event Action<string>? Disconnected;
+    public event Action? Reconnected;
     public event Action<string>? StatusChanged;
 
     public static async Task<bool> CheckHealthAsync(string serverBaseUrl, CancellationToken ct = default)
@@ -361,24 +362,24 @@ public sealed class SignalingClient : IAsyncDisposable
 
     private async Task TryReconnectAsync()
     {
-        for (var attempt = 1; attempt <= 5 && !_manualDisconnect; attempt++)
+        var delaySec = 1;
+        while (!_manualDisconnect && !string.IsNullOrEmpty(_lastRoomCode))
         {
-            var delaySec = Math.Min(8, attempt * 2);
-            StatusChanged?.Invoke($"Connection lost — reconnecting ({attempt}/5)...");
+            StatusChanged?.Invoke($"Connection lost — reconnecting in {delaySec}s...");
             await Task.Delay(TimeSpan.FromSeconds(delaySec));
             if (_manualDisconnect) return;
             try
             {
                 await OpenWebSocketAsync(CancellationToken.None);
                 StatusChanged?.Invoke($"Reconnected to room {_lastRoomCode}");
+                Reconnected?.Invoke();
                 return;
             }
             catch
             {
-                // Keep retrying until exhausted.
+                delaySec = Math.Min(delaySec * 2, 15);
             }
         }
-        Disconnected?.Invoke("Relay connection lost.");
     }
 
     public async Task DisconnectAsync()
