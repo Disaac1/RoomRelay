@@ -16,14 +16,25 @@ if (-not $Mod -and -not $Pack) {
 }
 
 $modProj = Join-Path $PSScriptRoot "mod"
+$updaterProj = Join-Path $PSScriptRoot "updater"
 $dllPath = Join-Path $modProj "bin\Release\BombananaRoomRelay.dll"
+$updaterDllPath = Join-Path $updaterProj "bin\Release\BombananaRoomRelayUpdater.dll"
 
-# 1. Build plugin in Release mode against the game's BepInEx interop DLLs.
+# 1. Build plugin and updater preloader in Release mode against the game's BepInEx DLLs.
 Write-Host "Building BombananaRoomRelay..."
 Push-Location $modProj
 try {
     dotnet build -c Release -p:BombananaDir="$GameDir" --nologo
-    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build (mod) failed." }
+}
+finally {
+    Pop-Location
+}
+
+Push-Location $updaterProj
+try {
+    dotnet build -c Release -p:BombananaDir="$GameDir" --nologo
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build (updater) failed." }
 }
 finally {
     Pop-Location
@@ -46,6 +57,9 @@ if ($Mod) {
         $pluginOut = Join-Path $staging "BepInEx\plugins\BombananaRoomRelay"
         New-Item -ItemType Directory -Force -Path $pluginOut | Out-Null
         Copy-Item -Force $dllPath $pluginOut
+        $patcherOut = Join-Path $staging "BepInEx\patchers\BombananaRoomRelayUpdater"
+        New-Item -ItemType Directory -Force -Path $patcherOut | Out-Null
+        Copy-Item -Force $updaterDllPath $patcherOut
 
         if (Test-Path $ModZip) { Remove-Item -Force $ModZip }
         [System.IO.Compression.ZipFile]::CreateFromDirectory($staging, $ModZip, [System.IO.Compression.CompressionLevel]::Optimal, $false)
@@ -63,6 +77,8 @@ if ($Pack) {
     try {
         New-Item -ItemType Directory -Force -Path (Join-Path $staging "BepInEx\plugins\BombananaRoomRelay") | Out-Null
         Copy-Item -Force $dllPath (Join-Path $staging "BepInEx\plugins\BombananaRoomRelay")
+        New-Item -ItemType Directory -Force -Path (Join-Path $staging "BepInEx\patchers\BombananaRoomRelayUpdater") | Out-Null
+        Copy-Item -Force $updaterDllPath (Join-Path $staging "BepInEx\patchers\BombananaRoomRelayUpdater")
 
         foreach ($rootFile in @("winhttp.dll", "doorstop_config.ini", ".doorstop_version")) {
             $srcFile = Join-Path $GameDir $rootFile

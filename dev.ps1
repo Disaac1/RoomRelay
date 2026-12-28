@@ -195,18 +195,30 @@ switch ($Task) {
 
     "bombanana-install" {
         $modProj = Join-Path $bombananaDirRepo "mod"
+        $updaterProj = Join-Path $bombananaDirRepo "updater"
         $pluginDir = Join-Path $BombananaDir "BepInEx\plugins\BombananaRoomRelay"
+        $patcherDir = Join-Path $BombananaDir "BepInEx\patchers\BombananaRoomRelayUpdater"
         Push-Location $modProj
         try {
             dotnet build -c Release -p:BombananaDir="$BombananaDir" --nologo
-            if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build (mod) failed." }
+        }
+        finally {
+            Pop-Location
+        }
+        Push-Location $updaterProj
+        try {
+            dotnet build -c Release -p:BombananaDir="$BombananaDir" --nologo
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build (updater) failed." }
         }
         finally {
             Pop-Location
         }
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
         Copy-Item -Force (Join-Path $modProj "bin\Release\BombananaRoomRelay.dll") $pluginDir
-        Write-Host "Installed BombananaRoomRelay.dll to: $pluginDir"
+        New-Item -ItemType Directory -Force -Path $patcherDir | Out-Null
+        Copy-Item -Force (Join-Path $updaterProj "bin\Release\BombananaRoomRelayUpdater.dll") $patcherDir
+        Write-Host "Installed BombananaRoomRelay.dll and BombananaRoomRelayUpdater.dll to: $BombananaDir\BepInEx"
     }
 
     "bombanana-run" {

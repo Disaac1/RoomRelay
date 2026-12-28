@@ -119,9 +119,17 @@ public static class UpdateChecker
         return sb.ToString();
     }
 
+    public static bool IsTrustedRedirectHost(Uri? uri)
+    {
+        if (uri == null || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            return false;
+        var host = uri.Host.ToLowerInvariant();
+        return host == "github.com" || host.EndsWith(".githubusercontent.com", StringComparison.Ordinal);
+    }
+
     public static bool VerifySha256(byte[] data, string? expectedHex)
     {
-        if (string.IsNullOrWhiteSpace(expectedHex)) return true; // skip only when server omits hash
+        if (string.IsNullOrWhiteSpace(expectedHex)) return false; // fail closed
         var actual = ComputeSha256Hex(data);
         return string.Equals(actual, expectedHex!.Trim(), StringComparison.OrdinalIgnoreCase);
     }
@@ -183,7 +191,17 @@ public static class UpdateChecker
         onStatus?.Invoke($"Downloading v{LatestVersion}...");
         try
         {
-            var bytes = await Http.GetByteArrayAsync(DownloadUrl!).ConfigureAwait(false);
+            using var response = await Http.GetAsync(DownloadUrl!, ct).ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+            var finalUri = response.RequestMessage?.RequestUri;
+            if (finalUri != null && !IsTrustedRedirectHost(finalUri))
+            {
+                LastError = $"Untrusted redirect host '{finalUri.Host}'.";
+                onStatus?.Invoke("Update aborted: untrusted redirect host.");
+                logInfo?.Invoke($"Self-update aborted: untrusted redirect URI '{finalUri}'.");
+                return false;
+            }
+            var bytes = await response.Content.ReadAsByteArrayAsync().ConfigureAwait(false);
             if (!VerifySha256(bytes, ExpectedSha256))
             {
                 LastError = "SHA-256 checksum mismatch — download aborted.";

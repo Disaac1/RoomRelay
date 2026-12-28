@@ -89,8 +89,20 @@ public sealed class UpdateCheckerTests
         Assert.Equal(64, actual.Length);
         Assert.True(UpdateChecker.VerifySha256(data, actual));
         Assert.True(UpdateChecker.VerifySha256(data, actual.ToUpperInvariant()));
-        Assert.True(UpdateChecker.VerifySha256(data, null));
+        Assert.False(UpdateChecker.VerifySha256(data, null));
+        Assert.False(UpdateChecker.VerifySha256(data, ""));
         Assert.False(UpdateChecker.VerifySha256(data, new string('0', 64)));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/Disaac1/RoomRelay/releases/download/crack-v0.1.0/CrackRoomRelay-Mod.zip", true)]
+    [InlineData("https://objects.githubusercontent.com/some/asset", true)]
+    [InlineData("https://release-assets.githubusercontent.com/some/asset", true)]
+    [InlineData("http://objects.githubusercontent.com/some/asset", false)]
+    [InlineData("https://evil-github.com/asset", false)]
+    public void IsTrustedRedirectHost_ValidatesGitHubHttps(string url, bool expected)
+    {
+        Assert.Equal(expected, UpdateChecker.IsTrustedRedirectHost(new Uri(url)));
     }
 
     [Theory]
