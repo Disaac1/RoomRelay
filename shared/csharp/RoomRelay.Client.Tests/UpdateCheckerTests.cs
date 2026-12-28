@@ -80,4 +80,16 @@ public sealed class UpdateCheckerTests
 
         Assert.False(UpdateChecker.StageDllFromZip(ms, Path.Combine(Path.GetTempPath(), "NonExistent.dll")));
     }
+
+    [Fact]
+    public void VerifySha256_ValidatesCorrectAndRejectsMismatch()
+    {
+        var data = System.Text.Encoding.UTF8.GetBytes("hello roomrelay");
+        var actual = UpdateChecker.ComputeSha256Hex(data);
+        Assert.Equal(64, actual.Length);
+        Assert.True(UpdateChecker.VerifySha256(data, actual));
+        Assert.True(UpdateChecker.VerifySha256(data, actual.ToUpperInvariant()));
+        Assert.True(UpdateChecker.VerifySha256(data, null));
+        Assert.False(UpdateChecker.VerifySha256(data, new string('0', 64)));
+    }
 }

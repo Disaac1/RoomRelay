@@ -34,6 +34,7 @@ export interface GamePolicy {
   latestVersion?: string;
   minVersion?: string;
   downloadUrl?: string;
+  sha256?: string;
   releaseNotes?: string;
 }
 
@@ -221,6 +222,10 @@ export function sanitizeDynamicConfig(raw: unknown, fallback: DynamicConfig): Dy
         const s = safeStr(v, 512);
         return s && /^https:\/\//i.test(s) ? s : undefined;
       };
+      const safeSha256 = (v: unknown) => {
+        const s = safeStr(v, 64)?.toLowerCase();
+        return s && /^[a-f0-9]{64}$/.test(s) ? s : undefined;
+      };
       policies[id] = {
         allowRelay: e.allowRelay === true,
         allowTurn: e.allowTurn !== false,
@@ -228,6 +233,7 @@ export function sanitizeDynamicConfig(raw: unknown, fallback: DynamicConfig): Dy
         ...(safeStr(e.latestVersion, 32) ? { latestVersion: safeStr(e.latestVersion, 32) } : {}),
         ...(safeStr(e.minVersion, 32) ? { minVersion: safeStr(e.minVersion, 32) } : {}),
         ...(safeUrl(e.downloadUrl) ? { downloadUrl: safeUrl(e.downloadUrl) } : {}),
+        ...(safeSha256(e.sha256) ? { sha256: safeSha256(e.sha256) } : {}),
         ...(safeStr(e.releaseNotes, 240) ? { releaseNotes: safeStr(e.releaseNotes, 240) } : {}),
       };
     }
@@ -266,6 +272,7 @@ export function resolvePolicyFromConfig(game: string, cfg: DynamicConfig): GameP
     ...(entry?.latestVersion ? { latestVersion: entry.latestVersion } : {}),
     ...(entry?.minVersion ? { minVersion: entry.minVersion } : {}),
     ...(entry?.downloadUrl ? { downloadUrl: entry.downloadUrl } : {}),
+    ...(entry?.sha256 ? { sha256: entry.sha256 } : {}),
     ...(entry?.releaseNotes ? { releaseNotes: entry.releaseNotes } : {}),
   };
 }

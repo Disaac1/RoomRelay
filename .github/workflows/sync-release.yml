@@ -40,10 +40,11 @@ jobs:
 
           const body = (process.env.RELEASE_BODY || "").trim();
           const minMatch = body.match(/minVersion\s*:\s*v?(\d+\.\d+\.\d+(?:\.\d+)?)/i);
+          const shaMatch = body.match(/sha256\s*:\s*([a-f0-9]{64})/i);
           const firstLine = body
             .split(/\r?\n/)
             .map((l) => l.trim())
-            .find((l) => l && !/^minVersion\s*:/i.test(l));
+            .find((l) => l && !/^(minVersion|sha256)\s*:/i.test(l));
 
           (async () => {
             const base = process.env.WORKER_URL.replace(/\/+$/, "");
@@ -67,6 +68,7 @@ jobs:
               latestVersion: version,
               ...(minMatch ? { minVersion: minMatch[1] } : {}),
               ...(downloadUrl ? { downloadUrl } : {}),
+              ...(shaMatch ? { sha256: shaMatch[1].toLowerCase() } : {}),
               ...(firstLine ? { releaseNotes: firstLine.slice(0, 240) } : {}),
             };
 

@@ -71,6 +71,7 @@ export default {
           latestVersion: p.latestVersion ?? null,
           minVersion: p.minVersion ?? null,
           downloadUrl: p.downloadUrl ?? null,
+          sha256: p.sha256 ?? null,
           releaseNotes: p.releaseNotes ?? null,
         }));
       return jsonResponse({ games });
@@ -463,6 +464,7 @@ export default {
         latestVersion: policy.latestVersion ?? null,
         minVersion: policy.minVersion ?? null,
         downloadUrl: policy.downloadUrl ?? null,
+        sha256: policy.sha256 ?? null,
         releaseNotes: policy.releaseNotes ?? null,
       });
     }

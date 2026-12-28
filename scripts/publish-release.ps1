@@ -34,12 +34,18 @@ foreach ($asset in $Assets) {
     }
 }
 
+$primaryAsset = $Assets | Where-Object { $_ -match '-Mod\.zip$' } | Select-Object -First 1
+if (-not $primaryAsset) { $primaryAsset = $Assets[0] }
+$sha256 = (Get-FileHash -Path $primaryAsset -Algorithm SHA256).Hash.ToLowerInvariant()
+
 $tag = "$Game-v$Version"
 if (-not $Title) { $Title = "$Game RoomRelay v$Version" }
 $bodyLines = @()
 if ($Notes) { $bodyLines += $Notes }
 else { $bodyLines += "Room Relay update for $Game." }
 if ($MinVersion) { $bodyLines += ""; $bodyLines += "minVersion: $MinVersion" }
+$bodyLines += ""
+$bodyLines += "sha256: $sha256"
 $body = ($bodyLines -join "`n")
 
 Write-Host "Publishing GitHub Release $tag to $Repo ..."

@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace RoomRelay.Client;
 
@@ -9,6 +11,7 @@ public sealed class VersionInfo
     public string? LatestVersion { get; set; }
     public string? MinVersion { get; set; }
     public string? DownloadUrl { get; set; }
+    public string? Sha256 { get; set; }
     public string? ReleaseNotes { get; set; }
 }
 
@@ -41,6 +44,7 @@ public static class UpdateChecker
     public static bool UpdateStaged { get; private set; }
     public static string? LatestVersion { get; private set; }
     public static string? DownloadUrl { get; private set; }
+    public static string? ExpectedSha256 { get; private set; }
     public static string? ReleaseNotes { get; private set; }
     public static string? LastError { get; private set; }
 
@@ -87,6 +91,7 @@ public static class UpdateChecker
                 IsRequired = result.IsRequired;
                 LatestVersion = result.LatestVersion;
                 DownloadUrl = info?.DownloadUrl;
+                ExpectedSha256 = info?.Sha256;
                 ReleaseNotes = info?.ReleaseNotes;
 
                 logInfo?.Invoke($"Update {(result.IsRequired ? "REQUIRED" : "available")}: v{LatestVersion} (current v{currentVersion})");
@@ -97,6 +102,22 @@ public static class UpdateChecker
                 // Silent fail — never block launch if offline or endpoint unreachable.
             }
         });
+    }
+
+    public static string ComputeSha256Hex(byte[] data)
+    {
+        using var sha = SHA256.Create();
+        var hash = sha.ComputeHash(data);
+        var sb = new StringBuilder(hash.Length * 2);
+        foreach (var b in hash) sb.Append(b.ToString("x2"));
+        return sb.ToString();
+    }
+
+    public static bool VerifySha256(byte[] data, string? expectedHex)
+    {
+        if (string.IsNullOrWhiteSpace(expectedHex)) return true; // skip only when server omits hash
+        var actual = ComputeSha256Hex(data);
+        return string.Equals(actual, expectedHex!.Trim(), StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -146,6 +167,13 @@ public static class UpdateChecker
         try
         {
             var bytes = await Http.GetByteArrayAsync(DownloadUrl!).ConfigureAwait(false);
+            if (!VerifySha256(bytes, ExpectedSha256))
+            {
+                LastError = "SHA-256 checksum mismatch — download aborted.";
+                onStatus?.Invoke("Update aborted: checksum mismatch!");
+                logInfo?.Invoke($"Self-update aborted: SHA-256 mismatch (expected {ExpectedSha256}, got {ComputeSha256Hex(bytes)}).");
+                return false;
+            }
             using var ms = new MemoryStream(bytes);
             if (!StageDllFromZip(ms, targetDllPath))
             {
