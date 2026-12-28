@@ -14,14 +14,25 @@ if (-not $Mod -and -not $Pack) {
 }
 
 $modProj = Join-Path $PSScriptRoot "mod"
+$updaterProj = Join-Path $PSScriptRoot "updater"
 $dllPath = Join-Path $modProj "bin\Release\CrackRoomRelay.dll"
+$updaterDllPath = Join-Path $updaterProj "bin\Release\RoomRelayUpdater.dll"
 $modZip = Join-Path $OutDir "CrackRoomRelay-Mod.zip"
 $packZip = Join-Path $OutDir "CrackRoomRelay-Pack.zip"
 
 Push-Location $modProj
 try {
     dotnet build -c Release -p:CrackDir="$GameDir" --nologo
-    if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build (mod) failed." }
+}
+finally {
+    Pop-Location
+}
+
+Push-Location $updaterProj
+try {
+    dotnet build -c Release -p:CrackDir="$GameDir" --nologo
+    if ($LASTEXITCODE -ne 0) { throw "dotnet build (updater) failed." }
 }
 finally {
     Pop-Location
@@ -57,6 +68,9 @@ if ($Mod) {
         $pluginOut = Join-Path $staging "BepInEx\plugins\CrackRoomRelay"
         New-Item -ItemType Directory -Force -Path $pluginOut | Out-Null
         Copy-Item -Force $dllPath $pluginOut
+        $patcherOut = Join-Path $staging "BepInEx\patchers\RoomRelayUpdater"
+        New-Item -ItemType Directory -Force -Path $patcherOut | Out-Null
+        Copy-Item -Force $updaterDllPath $patcherOut
         Set-Content -Path (Join-Path $staging "README-RoomRelay.txt") -Value $readme -Encoding UTF8
 
         if (Test-Path $modZip) { Remove-Item -Force $modZip }
@@ -76,6 +90,9 @@ if ($Pack) {
         $pluginOut = Join-Path $staging "BepInEx\plugins\CrackRoomRelay"
         New-Item -ItemType Directory -Force -Path $pluginOut | Out-Null
         Copy-Item -Force $dllPath $pluginOut
+        $patcherOut = Join-Path $staging "BepInEx\patchers\RoomRelayUpdater"
+        New-Item -ItemType Directory -Force -Path $patcherOut | Out-Null
+        Copy-Item -Force $updaterDllPath $patcherOut
 
         foreach ($rootFile in @("winhttp.dll", "doorstop_config.ini", ".doorstop_version")) {
             $srcFile = Join-Path $GameDir $rootFile

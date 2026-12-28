@@ -239,18 +239,30 @@ switch ($Task) {
 
     "crack-install" {
         $modProj = Join-Path $crackDirRepo "mod"
+        $updaterProj = Join-Path $crackDirRepo "updater"
         $pluginDir = Join-Path $CrackDir "BepInEx\plugins\CrackRoomRelay"
+        $patcherDir = Join-Path $CrackDir "BepInEx\patchers\RoomRelayUpdater"
         Push-Location $modProj
         try {
             dotnet build -c Release -p:CrackDir="$CrackDir" --nologo
-            if ($LASTEXITCODE -ne 0) { throw "dotnet build failed." }
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build (mod) failed." }
+        }
+        finally {
+            Pop-Location
+        }
+        Push-Location $updaterProj
+        try {
+            dotnet build -c Release -p:CrackDir="$CrackDir" --nologo
+            if ($LASTEXITCODE -ne 0) { throw "dotnet build (updater) failed." }
         }
         finally {
             Pop-Location
         }
         New-Item -ItemType Directory -Force -Path $pluginDir | Out-Null
         Copy-Item -Force (Join-Path $modProj "bin\Release\CrackRoomRelay.dll") $pluginDir
-        Write-Host "Installed CrackRoomRelay.dll to: $pluginDir"
+        New-Item -ItemType Directory -Force -Path $patcherDir | Out-Null
+        Copy-Item -Force (Join-Path $updaterProj "bin\Release\RoomRelayUpdater.dll") $patcherDir
+        Write-Host "Installed CrackRoomRelay.dll and RoomRelayUpdater.dll to: $CrackDir\BepInEx"
     }
 
     "crack-run" {

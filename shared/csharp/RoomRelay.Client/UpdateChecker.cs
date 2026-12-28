@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.IO.Compression;
 using System.Net.Http;
 
@@ -124,8 +123,9 @@ public static class UpdateChecker
     }
 
     /// <summary>
-    /// Downloads the release zip, stages <paramref name="targetDllPath"/>.new, and schedules
-    /// a tiny detached helper that swaps the DLL as soon as the current game process exits.
+    /// Downloads the release zip and stages <paramref name="targetDllPath"/>.new.
+    /// Zero shell scripts or hidden processes are spawned (Windows Defender clean):
+    /// a tiny BepInEx preloader swaps .dll.new into place before plugins load on next launch.
     /// </summary>
     public static async Task<bool> DownloadAndStageAsync(
         string targetDllPath,
@@ -154,16 +154,15 @@ public static class UpdateChecker
                 return false;
             }
 
-            ScheduleSwapOnExit(targetDllPath);
             UpdateStaged = true;
-            onStatus?.Invoke($"v{LatestVersion} ready — restart the game to apply!");
-            logInfo?.Invoke($"Staged update {targetDllPath}.new and scheduled swap on exit.");
+            onStatus?.Invoke($"v{LatestVersion} downloaded — restart the game to apply!");
+            logInfo?.Invoke($"Staged update {targetDllPath}.new (preloader will apply on next launch).");
             return true;
         }
         catch (Exception ex)
         {
             LastError = ex.Message;
-            onStatus?.Invoke($"Download failed — use manual Download button.");
+            onStatus?.Invoke("Download failed — use Manual Link.");
             logInfo?.Invoke($"Self-update download failed: {ex.Message}");
             return false;
         }
@@ -171,36 +170,5 @@ public static class UpdateChecker
         {
             IsDownloading = false;
         }
-    }
-
-    private static void ScheduleSwapOnExit(string targetDllPath)
-    {
-        var stagedPath = targetDllPath + ".new";
-        var dir = Path.GetDirectoryName(targetDllPath) ?? AppContext.BaseDirectory;
-        var pid = Process.GetCurrentProcess().Id;
-        var batPath = Path.Combine(dir, "_apply_roomrelay_update.cmd");
-
-        var script = string.Join("\r\n", new[]
-        {
-            "@echo off",
-            ":wait",
-            $"tasklist /FI \"PID eq {pid}\" 2>NUL | find /I \"{pid}\" >NUL",
-            "if not errorlevel 1 (",
-            "  ping -n 2 127.0.0.1 >NUL",
-            "  goto wait",
-            ")",
-            $"if exist \"{stagedPath}\" move /Y \"{stagedPath}\" \"{targetDllPath}\" >NUL",
-            "del \"%~f0\" >NUL 2>&1",
-        });
-
-        File.WriteAllText(batPath, script);
-        Process.Start(new ProcessStartInfo
-        {
-            FileName = "cmd.exe",
-            Arguments = $"/c \"{batPath}\"",
-            CreateNoWindow = true,
-            UseShellExecute = false,
-            WindowStyle = ProcessWindowStyle.Hidden,
-        });
     }
 }
